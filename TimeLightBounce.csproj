@@ -1,0 +1,85 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    TimeLight Bounce 1.0.0: Real-time 120 Hz soft-body breast physics (all female models + synced tops),
+    glute physics (all organic female & male models + synced pants/skirts/coats), and subtle male chest pec
+    physics for MeitouClient 0.24.x / 0.25.x / 0.26.x.
+    GPL-3.0-or-later.
+
+    Build:   dotnet build TimeLightBounce.csproj -c Release -p:GameDir=<folder holding MeitouClient.dll>
+    Output:  out\TimeLightBounce\
+  -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <!-- Assembly named Meitou.Tests for InternalsVisibleTo friend access to MeitouClient internal rendering types.
+         Each code mod loads into its own AssemblyLoadContext in MeitouClient. -->
+    <AssemblyName>Meitou.Tests</AssemblyName>
+    <RootNamespace>TimeLightBounce</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>TimeLight Bounce</Product>
+    <AssemblyTitle>TimeLight Bounce</AssemblyTitle>
+    <Description>Real-time 120 Hz soft-body breast, glute, and subtle male pec physics for Kenshi on MeitouClient</Description>
+    <Company>TimeLight contributors</Company>
+    <Copyright>Copyright (C) 2026 TimeLight contributors. GPL-3.0-or-later.</Copyright>
+    <LangVersion>13</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <Deterministic>true</Deterministic>
+    <DebugType>embedded</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=/_/TimeLightBounce</PathMap>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <GameDir Condition="'$(GameDir)' == ''">$(MSBuildThisFileDirectory)..\timelight-tessa-mountain\refs</GameDir>
+    <PackageDir Condition="'$(PackageDir)' == ''">$(MSBuildThisFileDirectory)out\TimeLightBounce</PackageDir>
+    <GameFolder>$([MSBuild]::EnsureTrailingSlash('$(GameDir)'))</GameFolder>
+    <ModFolder>$([MSBuild]::EnsureTrailingSlash('$(PackageDir)'))</ModFolder>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="out\**;tests\**;refs\**;release\**" />
+    <None Remove="out\**;tests\**;refs\**;release\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Private.CoreLib"><HintPath>$(GameFolder)System.Private.CoreLib.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Runtime"><HintPath>$(GameFolder)System.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="netstandard"><HintPath>$(GameFolder)netstandard.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Collections"><HintPath>$(GameFolder)System.Collections.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Collections.Concurrent"><HintPath>$(GameFolder)System.Collections.Concurrent.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Linq"><HintPath>$(GameFolder)System.Linq.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Console"><HintPath>$(GameFolder)System.Console.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Memory"><HintPath>$(GameFolder)System.Memory.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Numerics.Vectors"><HintPath>$(GameFolder)System.Numerics.Vectors.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Reflection.Emit.ILGeneration"><HintPath>$(GameFolder)System.Reflection.Emit.ILGeneration.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Reflection.Emit.Lightweight"><HintPath>$(GameFolder)System.Reflection.Emit.Lightweight.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Reflection.Primitives"><HintPath>$(GameFolder)System.Reflection.Primitives.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Runtime.InteropServices"><HintPath>$(GameFolder)System.Runtime.InteropServices.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Threading"><HintPath>$(GameFolder)System.Threading.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Text.Json"><HintPath>$(GameFolder)System.Text.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.ObjectModel"><HintPath>$(GameFolder)System.ObjectModel.dll</HintPath><Private>false</Private></Reference>
+
+    <Reference Include="0Harmony"><HintPath>$(GameFolder)0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MeitouClient"><HintPath>$(GameFolder)MeitouClient.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Core"><HintPath>$(GameFolder)Meitou.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Data"><HintPath>$(GameFolder)Meitou.Data.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Simulation"><HintPath>$(GameFolder)Meitou.Simulation.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="CheckGameFolder" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(GameFolder)MeitouClient.dll')" Text="No MeitouClient.dll in '$(GameFolder)'. Build with -p:GameDir=&lt;folder holding MeitouClient.dll&gt;." />
+  </Target>
+
+  <Target Name="PackageMod" AfterTargets="Build">
+    <MakeDir Directories="$(ModFolder)" />
+    <Copy SourceFiles="$(TargetPath);$(MSBuildThisFileDirectory)package\meitou.json;$(MSBuildThisFileDirectory)package\TimeLightBounce.mod;$(MSBuildThisFileDirectory)package\bounce_config.example.json" DestinationFolder="$(ModFolder)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)README.txt;$(MSBuildThisFileDirectory)CHANGELOG.md;$(MSBuildThisFileDirectory)LICENSE" DestinationFolder="$(ModFolder)" Condition="Exists('$(MSBuildThisFileDirectory)README.txt') And Exists('$(MSBuildThisFileDirectory)LICENSE')" />
+    <Message Importance="high" Text="TimeLight Bounce mod folder: $(ModFolder)" />
+  </Target>
+</Project>
