@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3
+
+- **Full LEAF (`pza.leaf`) compatibility:**
+  - Tracks extended `SkeletonRig.BoneCount` across `CharacterContent.Build` / `BodyRig` and isolates `CharacterContent.Mesh` cache keys for Bounce-eligible non-LEAF body and clothing meshes so LEAF extended rigs (`31..255` bones) never reuse the 30-bone cache entry whose Bank 1 indices (`31..44`) would otherwise collide with LEAF's cloth, hair, cape, or tassel bones (`30..BoneCount-1`).
+  - Keeps `SwayPalette` untouched on LEAF extended rigs (`bc > 30`) so LEAF's `ClothChar` (which requires `bones.Length == ext.Rig.BoneCount`) runs with zero refused frames while female breast physics (native Bank 0 `L Boob` / `R Boob` + fallback) stays active on all female rigs and full boobs + glutes + male pecs run on all 30-bone rigs.
+  - Explicitly excludes all LEAF-generated rig meshes (`/cache/meitou/`, `.leafbody.`, `.leafglute.`, `.leafhair.`, `.hand.mesh`, `.sash.mesh`, `leaf_beads_`, `.at<N>.mesh`).
+  - Automatically yields the female breast spring when LEAF's own Chest controller is enabled (avoiding double-bounce resonance; takes over immediately if LEAF Chest is turned off) and yields glutes whenever `LEAF_glute_L` is present on a rig.
+  - Added `leaf_detected`, `leaf_chest_active`, `leaf_glutes_active`, `leaf_ext_rigs_seen`, and `leaf_mesh_splits` telemetry fields to `bounce status`.
+
 ## 1.0.2
 
 - Removed hair physics and desert wind settings/rigging so TimeLight Bounce stays focused purely on soft-body breast, glute, and subtle male chest pec physics (all hair and beard meshes are explicitly excluded).

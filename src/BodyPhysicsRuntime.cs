@@ -1,15 +1,16 @@
-// TimeLight Bounce 1.0.2: Harmony runtime for MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x.
+// TimeLight Bounce 1.0.3: Harmony runtime for MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x.
 // Copyright (C) 2026 TimeLight contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// - Enables Meitou's native SwayPalette (2 * BoneCount = 60 matrices) on humanoid CharacterAssets via
+// - Enables Meitou's native SwayPalette (2 * BoneCount matrices, up to 252) on humanoid CharacterAssets via
 //   CharacterContent.Build postfix, immune to JIT inlining of PaletteCount.
+// - Full LEAF compatibility: tracks extended SkeletonRig bone counts during CharacterContent.Build so non-LEAF
+//   body/clothing meshes never alias the 30-bone cache onto LEAF cloth/hair/cape bones (30..BoneCount-1),
+//   skips all LEAF-generated rig meshes, yields glutes when LEAF_glute_L is present, and yields female breast
+//   spring while LEAF's Chest controller is enabled to prevent double-bounce feedback.
 // - Maps every virtual glute and male pec bone strictly modulo BoneCount (bc + parentBone)
 //   so any engine Bank 0 -> Bank 1 copy (Freeze, PosePortrait, KO/ragdoll, robots) produces the exact
 //   vanilla rest pose with zero stretched vertices.
-// - Automatically drives native L Boob [28] / R Boob [29] (plus fallback radial rigging for modded female
-//   bodies missing bone 28/29 weights), organic female & male glutes + synced soft clothing, and subtle male
-//   chest pecs using a 120 Hz sub-stepped spring-mass solver.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -39,9 +40,137 @@ namespace TimeLightBounce
         public int Spine2 = -1;
         public int LBoob = -1;
         public int RBoob = -1;
+        public bool HasLeafGlutes;
         public bool HasBoobs => LBoob >= 0 && RBoob >= 0 && LBoob < BoneCount && RBoob < BoneCount;
         public bool HasMalePecBones => !HasBoobs && Spine1 >= 0 && Spine2 >= 0 && BoneCount <= BodyPhysicsMath.MaxSupportedRigBones;
-        public bool HasGluteBones => Pelvis >= 0 && LThigh >= 0 && RThigh >= 0 && BoneCount <= BodyPhysicsMath.MaxSupportedRigBones;
+        public bool HasGluteBones => !HasLeafGlutes && Pelvis >= 0 && LThigh >= 0 && RThigh >= 0 && BoneCount <= BodyPhysicsMath.MaxSupportedRigBones;
+    }
+
+    /// <summary>
+    /// Zero-dependency runtime bridge to detect LEAF (pza.leaf) if installed alongside TimeLight Bounce.
+    /// Reads LEAF's live toggles and RigFilesDir via cached delegates so both mods coexist cleanly.
+    /// </summary>
+    internal static class LeafCompat
+    {
+        static int _probeState; // 0 = not probed, 1 = probed (not found), 2 = found
+        static Func<bool> _getLeafOn;
+        static Func<bool> _getChestOn;
+        static Func<bool> _getGluteOn;
+        static FieldInfo _fRigFilesDir;
+        static string _rigFilesDirNorm = "";
+        static bool _loggedChestYield;
+
+        public static bool Detected => _probeState == 2;
+
+        static Func<TVal> MakeStaticFieldGetter<TVal>(FieldInfo fi)
+        {
+            var dm = new DynamicMethod("sget_" + fi.Name, typeof(TVal), Type.EmptyTypes, typeof(LeafCompat), true);
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldsfld, fi);
+            il.Emit(OpCodes.Ret);
+            return (Func<TVal>)dm.CreateDelegate(typeof(Func<TVal>));
+        }
+
+        public static void Probe()
+        {
+            if (_probeState == 2) return;
+            try
+            {
+                var asms = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < asms.Length; i++)
+                {
+                    var leafType = asms[i].GetType("PZA.LEAF.Meitou.Cloth.Leaf", throwOnError: false);
+                    if (leafType == null) continue;
+
+                    // Leaf.On is a public static volatile bool field in LEAF 0.6.4 (also support property for future versions)
+                    var fLeafOn = AccessTools.Field(leafType, "On");
+                    if (fLeafOn != null && fLeafOn.FieldType == typeof(bool))
+                    {
+                        _getLeafOn = MakeStaticFieldGetter<bool>(fLeafOn);
+                    }
+                    else
+                    {
+                        var pLeafOn = AccessTools.Property(leafType, "On");
+                        if (pLeafOn?.GetGetMethod() != null)
+                            _getLeafOn = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), pLeafOn.GetGetMethod());
+                    }
+
+                    var chestType = asms[i].GetType("PZA.LEAF.Meitou.Cloth.ChestConfig", throwOnError: false);
+                    var pChestOn = chestType != null ? AccessTools.Property(chestType, "On") : null;
+                    if (pChestOn?.GetGetMethod() != null)
+                        _getChestOn = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), pChestOn.GetGetMethod());
+
+                    var gluteType = asms[i].GetType("PZA.LEAF.Meitou.Cloth.GluteConfig", throwOnError: false);
+                    var pGluteOn = gluteType != null ? AccessTools.Property(gluteType, "On") : null;
+                    if (pGluteOn?.GetGetMethod() != null)
+                        _getGluteOn = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), pGluteOn.GetGetMethod());
+
+                    _fRigFilesDir = AccessTools.Field(leafType, "RigFilesDir");
+                    RefreshRigFilesDir();
+                    _probeState = 2;
+                    Log.Info("LEAF detected: enabling extended-rig Bank 1 isolation and controller handoff");
+                    return;
+                }
+                _probeState = 1;
+            }
+            catch (Exception e)
+            {
+                _probeState = 1;
+                Log.Error("LeafCompat.Probe: " + e.Message);
+            }
+        }
+
+        public static void RefreshRigFilesDir()
+        {
+            if (_fRigFilesDir == null) return;
+            try
+            {
+                string dir = _fRigFilesDir.GetValue(null) as string;
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    string norm = dir.Replace('\\', '/').TrimEnd('/') + "/";
+                    _rigFilesDirNorm = norm;
+                }
+            }
+            catch { }
+        }
+
+        public static bool IsInLeafRigDir(string path)
+        {
+            if (_probeState != 2 || string.IsNullOrEmpty(path)) return false;
+            if (string.IsNullOrEmpty(_rigFilesDirNorm)) RefreshRigFilesDir();
+            if (string.IsNullOrEmpty(_rigFilesDirNorm)) return false;
+            string p = path.Replace('\\', '/');
+            return p.StartsWith(_rigFilesDirNorm, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsLeafOn()
+        {
+            if (_probeState != 2 || _getLeafOn == null) return false;
+            try { return _getLeafOn(); } catch { return false; }
+        }
+
+        public static bool IsLeafChestActive()
+        {
+            if (!IsLeafOn() || _getChestOn == null) return false;
+            try
+            {
+                bool active = _getChestOn();
+                if (active && !_loggedChestYield)
+                {
+                    _loggedChestYield = true;
+                    Log.Info("LEAF chest spring is active: yielding female breast spring to avoid double-bounce (disable LEAF Chest in Settings > Mods > LEAF to use TimeLight Bounce's breast solver)");
+                }
+                return active;
+            }
+            catch { return false; }
+        }
+
+        public static bool IsLeafGlutesActive()
+        {
+            if (!IsLeafOn() || _getGluteOn == null) return false;
+            try { return _getGluteOn(); } catch { return false; }
+        }
     }
 
     internal sealed class AssetPhysicsProfile
@@ -77,8 +206,13 @@ namespace TimeLightBounce
 
     internal static unsafe class BodyPhysicsRuntime
     {
-        public const string Version = "1.0.2";
+        public const string Version = "1.0.3";
         public static string ModFolder = "";
+
+        // Per-build render-thread context for LEAF extended-rig isolation
+        [ThreadStatic] static bool _tInBuild;
+        [ThreadStatic] static int _tBuildRigBc;
+        internal static bool MeshHasSwayParam;
 
         // Live runtime settings (tunable via Settings > Mods > TimeLight Bounce, 'bounce' console command, or bounce_config.json)
         public static bool On = true;
@@ -101,6 +235,8 @@ namespace TimeLightBounce
         public static long ClothRigged;
         public static long FallbackBoobsRigged;
         public static long GluteVerticesRigged;
+        public static long LeafExtRigsSeen;
+        public static long LeafMeshSplits;
         public static long CharactersStepped;
         public static long PortraitsSynced;
         public static double UsAvg, UsMax;
@@ -307,14 +443,78 @@ namespace TimeLightBounce
             }
         }
 
+        // Harmony Prefix + Finalizer on CharacterContent.Build(CharacterAppearance):
+        // Tracks the active character's final SkeletonRig.BoneCount on the render thread so non-LEAF body/cloth
+        // meshes on LEAF extended rigs (BoneCount > 30) never reuse the 30-bone Bank-1-rigged cache entry.
+        public static void BuildPrefix()
+        {
+            _tInBuild = true;
+            _tBuildRigBc = 0;
+            if (!LeafCompat.Detected) LeafCompat.Probe();
+        }
+
+        public static Exception BuildFinalizer(Exception __exception)
+        {
+            _tInBuild = false;
+            _tBuildRigBc = 0;
+            return __exception;
+        }
+
+        // Harmony Postfix (Priority.Last, runs AFTER LEAF's BodyRigPostfix) on CharacterContent.BodyRig:
+        // Captures the final extended SkeletonRig.BoneCount (e.g. 30 for vanilla, 31..255 for LEAF extended rigs).
+        public static void BodyRigPostfix(CharacterAppearance c, SkeletonRig __result)
+        {
+            if (!_tInBuild || __result == null || c?.Animal != null) return;
+            _tBuildRigBc = __result.BoneCount;
+            if (__result.BoneCount > 30)
+                System.Threading.Interlocked.Increment(ref LeafExtRigsSeen);
+        }
+
+        // Harmony Prefix (Priority.Last, runs AFTER LEAF's MeshPrefix) on CharacterContent.Mesh:
+        // LEAF's MeshPrefix reduces boneCount from ext.Rig.BoneCount down to 30 for non-LEAF meshes so they share
+        // the 30-bone cache. Because TimeLight Bounce bakes Bank 1 indices (30 + b) into 30-bone body/cloth meshes,
+        // letting a LEAF extended rig (where 30..BoneCount-1 are LEAF cloth/hair/cape bones!) load a 30-bone cached
+        // body/cloth mesh would skin body/cloth vertices onto LEAF's cloth/hair bones.
+        // Restoring boneCount = _tBuildRigBc for Bounce-eligible non-LEAF meshes isolates their cache key cleanly:
+        //   - For 31..126 bones: Bank 1 sits safely at bc..2*bc-1, completely disjoint from LEAF's 30..bc-1.
+        //   - For >126 bones: Bounce skips Bank 1 baking so vertices stay strictly on vanilla 0..29 bones.
+        public static void MeshPrefix(object[] __args)
+        {
+            if (!_tInBuild || _tBuildRigBc <= 30 || __args == null || __args.Length < 9) return;
+            try
+            {
+                if (__args[1] is not int bcArg || bcArg >= _tBuildRigBc) return;
+                if (__args[6] is bool icon && icon) return;
+                bool hasSway = MeshHasSwayParam && __args.Length >= 10 && __args[9] != null;
+                if (hasSway) return;
+
+                string path = __args[0] as string;
+                if (string.IsNullOrEmpty(path)) return;
+                if (BodyPhysicsMath.IsLeafGeneratedMesh(path) || LeafCompat.IsInLeafRigDir(path)) return;
+
+                bool worn = __args[8] is bool w && w;
+                // Pass includeHivers=true so cache isolation also protects Hiver bodies regardless of toggle state
+                if (BodyPhysicsMath.ClassifyMesh(path, worn, hasSway: false, isIcon: false, includeHivers: true) == BodyMeshKind.Excluded)
+                    return;
+
+                __args[1] = (int?)_tBuildRigBc;
+                System.Threading.Interlocked.Increment(ref LeafMeshSplits);
+            }
+            catch (Exception e)
+            {
+                LastError = "MeshPrefix: " + e.GetType().Name + ": " + e.Message;
+            }
+        }
+
         // Harmony Postfix on CharacterContent.Build(CharacterAppearance):
-        // Enables Meitou's native SwayPalette (2 * BoneCount = 60 matrices) on every humanoid CharacterAsset.
-        // Because Meitou's own JIT-inlined PaletteCount reads SwayPalette directly, this guarantees Bank 1 (bc..2*bc-1)
-        // is allocated everywhere (PoseLive, Repose, Freeze, Portraits, Motion Vectors) with zero JIT-inlining issues.
+        // Enables Meitou's native SwayPalette (2 * BoneCount matrices) on humanoid CharacterAssets.
+        // When LEAF is installed, extended LEAF rigs (bc > 30) keep SwayPalette untouched because LEAF's ClothChar
+        // requires state.Bones.Length == ext.Rig.BoneCount; standard 30-bone humanoids still get full Bank 1.
         public static void BuildAssetPostfix(CharacterAsset __result)
         {
             if (__result == null || __result.Animal || __result.IsIcon || __result.Rig == null) return;
             int bc = __result.Rig.BoneCount;
+            if (LeafCompat.Detected && bc > BodyPhysicsMath.DefaultRBoobBone + 1) return;
             if (bc > BodyPhysicsMath.DefaultSpine2Bone && bc <= BodyPhysicsMath.MaxSupportedRigBones)
                 __result.SwayPalette = true;
         }
@@ -352,10 +552,16 @@ namespace TimeLightBounce
             {
                 if (!_bound || __result == null || !boneCount.HasValue) return;
                 int bc = boneCount.Value;
-                if (bc <= BodyPhysicsMath.DefaultRThighBone || bc > BodyPhysicsMath.MaxSupportedRigBones) return;
+                if (bc <= BodyPhysicsMath.DefaultRThighBone) return;
+                if (!LeafCompat.Detected && bc > BodyPhysicsMath.DefaultRBoobBone + 1) LeafCompat.Probe();
+                if (LeafCompat.IsInLeafRigDir(path)) return;
 
                 var kind = BodyPhysicsMath.ClassifyMesh(path, worn, sway.HasValue, icon, IncludeHivers);
                 if (kind == BodyMeshKind.Excluded) return;
+
+                // On LEAF extended rigs (bc > 30), keep Bank 1 clean so LEAF ClothChar (which requires bones.Length == bc)
+                // runs with zero refusals; native Bank 0 female boobs (28/29) still work cleanly.
+                bool allowBank1 = !(LeafCompat.Detected && bc > BodyPhysicsMath.DefaultRBoobBone + 1);
 
                 var prepMesh = _gPreparedMesh(__result);
                 if (prepMesh == null) return;
@@ -388,10 +594,10 @@ namespace TimeLightBounce
                     int fb = 0;
                     if (isFemaleHint)
                         fb = BodyPhysicsMath.BakeFallbackBoobWeights(buf, bc, isFemaleBodyHint: true);
-                    else if (kind == BodyMeshKind.OrganicMaleBody)
+                    else if (allowBank1 && kind == BodyMeshKind.OrganicMaleBody)
                         fb = BodyPhysicsMath.BakeMalePecWeights(buf, bc, isMaleBody: true);
 
-                    int gl = BodyPhysicsMath.BakeGluteWeights(buf, bc, isWornCloth);
+                    int gl = allowBank1 ? BodyPhysicsMath.BakeGluteWeights(buf, bc, isWornCloth) : 0;
 
                     if (fb > 0 || gl > 0)
                     {
@@ -528,7 +734,8 @@ namespace TimeLightBounce
                 float breathY = 0.012f * MathF.Sin(breathPhase);
 
                 // 1. FEMALE BREAST PHYSICS (native L Boob [28] & R Boob [29] on all female models + synced tops)
-                if (profile.HasFemaleBoobs && rigMap.HasBoobs && (BoobGain > 0.001f || MathF.Abs(BoobSize - 1f) > 0.005f))
+                // If LEAF's own Chest controller is enabled, yield female boobs to prevent double-bounce feedback.
+                if (profile.HasFemaleBoobs && rigMap.HasBoobs && !LeafCompat.IsLeafChestActive() && (BoobGain > 0.001f || MathF.Abs(BoobSize - 1f) > 0.005f))
                 {
                     float effBoobGain = BoobGain * chestArmor;
                     float effBoobMass = profile.BoobMassScale * BoobSize;
@@ -680,6 +887,7 @@ namespace TimeLightBounce
                 Spine2 = r.Handle("Bip01 Spine2") ?? -1,
                 LBoob = r.Handle("L Boob") ?? -1,
                 RBoob = r.Handle("R Boob") ?? -1,
+                HasLeafGlutes = r.Handle("LEAF_glute_L").HasValue,
             });
         }
 
@@ -773,6 +981,11 @@ namespace TimeLightBounce
                 cloth_rigged = ClothRigged,
                 fallback_boobs_rigged = FallbackBoobsRigged,
                 glute_verts_rigged = GluteVerticesRigged,
+                leaf_detected = LeafCompat.Detected,
+                leaf_chest_active = LeafCompat.IsLeafChestActive(),
+                leaf_glutes_active = LeafCompat.IsLeafGlutesActive(),
+                leaf_ext_rigs_seen = LeafExtRigsSeen,
+                leaf_mesh_splits = LeafMeshSplits,
                 tracked_chars = liveTracked,
                 steps = CharactersStepped,
                 portraits_synced = PortraitsSynced,

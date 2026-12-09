@@ -13,7 +13,8 @@ Real-time 120 Hz soft-body breast, glute, and subtle male chest pec physics for 
 - **Subtle male chest pec physics:** Adds firm, restrained muscular chest recoil on male organic bodies during sprinting, fighting, and landing (automatically skipped when wearing a skinned backpack so GearSway stays clean).
 - **Body-slider mass scaling & optional volume scale:** Reads each character's vanilla body-shape sliders so fuller frames naturally carry deeper, slower momentum, plus independent `BoobSize` and `AssSize` volume sliders (`0.55` to `2.40`).
 - **Armor stiffness damping:** Rigid heavy plate (Samurai Armour, Unholy Chest Plate, Legplates) naturally damps motion compared to leather, cloth, or bare skin. Metal Skeletons/robots, helmets, weapons, backpacks, and icons are strictly excluded.
-- **Zero stretched vertices by design:** Uses MeitouClient's native `SwayPalette` (`2 * BoneCount = 60` matrices) with exact-modulo Bank 1 mapping (`bc + parentBone`), so portraits, KO/ragdoll, frozen frames, and robots wearing shared pants produce the exact vanilla rest pose.
+- **LEAF compatible:** Automatically detects LEAF extended rigs (`31..255` bones), isolates non-LEAF body/clothing mesh cache keys so Bounce's 30-bone Bank 1 slots never collide with LEAF's cloth, hair, cape, or tassel bones, keeps LEAF's `ClothChar` palette length exact (zero refused frames), skips all LEAF-generated meshes, and cleanly yields female breast or glute springs whenever LEAF's own Chest or Glute controllers are turned on.
+- **Zero stretched vertices by design:** Uses MeitouClient's native `SwayPalette` (`2 * BoneCount` matrices) with exact-modulo Bank 1 mapping (`bc + parentBone`), so portraits, KO/ragdoll, frozen frames, and robots wearing shared pants produce the exact vanilla rest pose.
 - **Sub-microsecond runtime cost:** Compiled IL field getters with zero per-frame reflection overhead (under 1 microsecond per character on live gameplay).
 
 ## Presets
@@ -40,7 +41,7 @@ Real-time 120 Hz soft-body breast, glute, and subtle male chest pec physics for 
 
 ## Install
 
-1. Download `TimeLightBounce-1.0.2.zip` from the [Releases](https://github.com/pizzy00/timelight-bounce/releases) page.
+1. Download `TimeLightBounce-1.0.3.zip` from the [Releases](https://github.com/pizzy00/timelight-bounce/releases) page.
 2. Extract the `TimeLightBounce` folder into your Kenshi `mods` directory so `mods/TimeLightBounce/meitou.json` exists.
 3. Enable **TimeLight Bounce** in the MeitouClient launcher.
 

@@ -228,13 +228,29 @@ if (!string.IsNullOrEmpty(meshDir) && Directory.Exists(meshDir))
     VerifyRealMesh("trousers_m.mesh", worn: true, expectGlutes: true, expectFallbackBoob: false);
 }
 
-Console.WriteLine("\n=== 5. Hair & Beard Exclusion Tests ===");
+Console.WriteLine("\n=== 5. Hair, Beard & LEAF Mesh Exclusion Tests ===");
 {
     Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/arkhaircut03F.mesh", true, false, false, false) == BodyMeshKind.Excluded, "arkhaircut03F (worn) -> Excluded");
     Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/arkhaircut08Fem.mesh", false, false, false, false) == BodyMeshKind.Excluded, "arkhaircut08Fem (unworn) -> Excluded");
     Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/Haircut_Female05.mesh", true, false, false, false) == BodyMeshKind.Excluded, "Haircut_Female05 -> Excluded");
     Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/arkbeard01.mesh", true, false, false, false) == BodyMeshKind.Excluded, "arkbeard01 -> Excluded");
     Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/dog_fur.mesh", true, false, false, false) == BodyMeshKind.Excluded, "dog_fur -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("mods/LEAF/cache/meitou/poncho_f_30.mesh", true, false, false, false) == BodyMeshKind.Excluded, "LEAF cache/meitou cloth -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("C:\\mods\\LEAF\\cache\\meitou\\human_female.leafbody.a1b2c3d4e5f6.mesh", false, false, false, false) == BodyMeshKind.Excluded, "LEAF .leafbody. -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("mods/LEAF/cache/meitou/pants_f.leafglute.1234567890ab.mesh", true, false, false, false) == BodyMeshKind.Excluded, "LEAF .leafglute. -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("mods/LEAF/cache/meitou/poncho.at64.mesh", true, false, false, false) == BodyMeshKind.Excluded, "LEAF shifted .at64.mesh -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("mods/LEAF/cache/meitou/cloak.hand.mesh", true, false, false, false) == BodyMeshKind.Excluded, "LEAF .hand.mesh -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("mods/LEAF/cache/meitou/leaf_beads_0_30.mesh", true, false, false, false) == BodyMeshKind.Excluded, "LEAF beads -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("data/items/armour/meshes/coat_at_waist.mesh", true, false, false, false) == BodyMeshKind.WornCloth, "Normal mesh with 'at' in name -> WornCloth");
+
+    // Verify Bank 1 glutes/pecs cleanly skip on >126-bone LEAF rigs while staying active on 85-bone LEAF rigs
+    var dummy = new PackedVertexBone[50];
+    for (int i = 0; i < 50; i++)
+        dummy[i] = new PackedVertexBone { Position = new Vector3(0.9f, 9.5f, -1.5f), Normal = new Vector3(0f, 0f, -1f), Bones = 1u, Weights = new Vector4(1f, 0f, 0f, 0f) };
+    Check(BodyPhysicsMath.BakeGluteWeights(dummy, 140, false) == 0, "140-bone LEAF rig skips Bank 1 glute baking cleanly");
+    Check(BodyPhysicsMath.BakeMalePecWeights(dummy, 140, true) == 0, "140-bone LEAF rig skips Bank 1 male pec baking cleanly");
+    int gl85 = BodyPhysicsMath.BakeGluteWeights(dummy, 85, false);
+    Check(gl85 == 50 && ((dummy[0].Bones >> 8) & 0xFFu) == 86u, "85-bone LEAF rig bakes Bank 1 glute at 85+1=86 (disjoint from LEAF 30..84)", $"gl85={gl85} b1={(dummy[0].Bones >> 8) & 0xFFu}");
 }
 
 Console.WriteLine($"\n=== SUMMARY: {pass} passed, {fail} failed ===");

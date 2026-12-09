@@ -1,4 +1,4 @@
-// TimeLight Bounce 1.0.2: standalone MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x code mod entry point.
+// TimeLight Bounce 1.0.3: standalone MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x code mod entry point.
 // Copyright (C) 2026 TimeLight contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
@@ -6,7 +6,9 @@
 // or run console command 'bounce off'.
 using System;
 using System.IO;
+using System.Linq;
 using HarmonyLib;
+using Meitou.Data.Characters;
 using Meitou.Game.DevTools;
 using Meitou.Game.Rendering.Characters;
 using Meitou.Modding;
@@ -66,11 +68,47 @@ namespace TimeLightBounce
                 h.Patch(m, new HarmonyMethod(typeof(Commands), nameof(Commands.ExecutePrefix)), null, null, null);
             });
 
-            Try("CharacterContent.Build (enable native SwayPalette Bank 1)", () =>
+            Try("CharacterContent.Build (enable native SwayPalette Bank 1 + LEAF rig context)", () =>
             {
-                var m = AccessTools.Method(typeof(CharacterContent), nameof(CharacterContent.Build), new[] { typeof(Meitou.Data.Characters.CharacterAppearance) })
+                var m = AccessTools.Method(typeof(CharacterContent), nameof(CharacterContent.Build), new[] { typeof(CharacterAppearance) })
                     ?? throw new MissingMethodException("CharacterContent.Build(CharacterAppearance)");
-                h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.BuildAssetPostfix)), null, null);
+                h.Patch(
+                    m,
+                    new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.BuildPrefix)),
+                    new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.BuildAssetPostfix)),
+                    null,
+                    new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.BuildFinalizer)));
+            });
+
+            Try("CharacterContent.BodyRig (capture LEAF extended rig bone count)", () =>
+            {
+                var m = AccessTools.Method(typeof(CharacterContent), "BodyRig", new[] { typeof(CharacterAppearance), typeof(string) })
+                    ?? throw new MissingMethodException("CharacterContent.BodyRig(CharacterAppearance, string)");
+                var post = new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.BodyRigPostfix))
+                {
+                    priority = Priority.Last,
+                    after = new[] { "pza.leaf" }
+                };
+                h.Patch(m, null, post, null, null);
+            });
+
+            Try("CharacterContent.Mesh (isolate Bounce cache keys from LEAF extended rigs)", () =>
+            {
+                var m = AccessTools.GetDeclaredMethods(typeof(CharacterContent)).FirstOrDefault(mm =>
+                    mm.Name == "Mesh"
+                    && mm.GetParameters() is { Length: 9 or 10 } ps
+                    && ps[0].Name == "path" && ps[0].ParameterType == typeof(string)
+                    && ps[1].Name == "boneCount" && ps[1].ParameterType == typeof(int?)
+                    && ps[8].Name == "worn" && ps[8].ParameterType == typeof(bool)
+                    && (ps.Length == 9 || ps[9].Name == "sway"))
+                    ?? throw new MissingMethodException("CharacterContent.Mesh(path, boneCount, ..., worn)");
+                BodyPhysicsRuntime.MeshHasSwayParam = m.GetParameters().Length == 10;
+                var pre = new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.MeshPrefix))
+                {
+                    priority = Priority.Last,
+                    after = new[] { "pza.leaf" }
+                };
+                h.Patch(m, pre, null, null, null);
             });
 
             Try("CharacterContent.PrepareMesh (auto-rig glutes, male pecs, and fallback female boobs)", () =>

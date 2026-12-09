@@ -1,4 +1,4 @@
-﻿// TimeLight Bounce 1.0.2: Pure zero-dependency soft-body physics math, mesh classification,
+﻿// TimeLight Bounce 1.0.3: Pure zero-dependency soft-body physics math, mesh classification,
 // glute virtual-bank weight baking, fallback breast weight baking, and armor stiffness estimation.
 // Designed for 100% deterministic offline unit testing against real Kenshi Ogre meshes.
 using System;
@@ -135,12 +135,48 @@ namespace TimeLightBounce
         }
 
         /// <summary>
+        /// Detect generated rig meshes created by LEAF (cloth, hair, cape, bead, sash, body-extra, and shifted rig copies)
+        /// so TimeLight Bounce never overwrites LEAF's custom bone assignments.
+        /// </summary>
+        public static bool IsLeafGeneratedMesh(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string p = path.Replace('\\', '/');
+            int slash = p.LastIndexOf('/');
+            string file = slash >= 0 ? p.Substring(slash + 1) : p;
+
+            if (ContainsAny(p, "/cache/meitou/", "/rigfiles/"))
+                return true;
+            if (ContainsAny(file, ".leafbody.", ".leafglute.", ".leafhair.", ".hand.mesh", ".sash.mesh", "leaf_beads_"))
+                return true;
+
+            // LEAF shifted multi-garment copies end with ".at<digits>.mesh" (e.g. "poncho.at64.mesh")
+            int atIdx = file.LastIndexOf(".at", StringComparison.OrdinalIgnoreCase);
+            if (atIdx > 0 && file.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase))
+            {
+                int digitsStart = atIdx + 3;
+                int digitsEnd = file.Length - 5;
+                if (digitsEnd > digitsStart)
+                {
+                    bool allDigits = true;
+                    for (int i = digitsStart; i < digitsEnd; i++)
+                    {
+                        if (file[i] < '0' || file[i] > '9') { allDigits = false; break; }
+                    }
+                    if (allDigits) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Classify a mesh path during PrepareMesh so robots, weapons, headgear, boots, gloves, backpacks,
-        /// and rigid plate leg armor are never deformed while ALL female bodies, organic male bodies, and soft clothing are rigged.
+        /// LEAF-generated meshes, and rigid plate leg armor are never deformed while ALL female bodies, organic male bodies, and soft clothing are rigged.
         /// </summary>
         public static BodyMeshKind ClassifyMesh(string path, bool worn, bool hasSway, bool isIcon, bool includeHivers)
         {
             if (isIcon || hasSway || string.IsNullOrEmpty(path)) return BodyMeshKind.Excluded;
+            if (IsLeafGeneratedMesh(path)) return BodyMeshKind.Excluded;
             string p = path.Replace('\\', '/');
             int slash = p.LastIndexOf('/');
             string file = slash >= 0 ? p.Substring(slash + 1) : p;
