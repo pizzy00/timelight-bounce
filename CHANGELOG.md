@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- Removed hair physics and desert wind settings/rigging so TimeLight Bounce stays focused purely on soft-body breast, glute, and subtle male chest pec physics (all hair and beard meshes are explicitly excluded).
+- Updated unit tests, Settings UI, DevConsole `bounce` command, and docs accordingly.
+
 ## 1.0.1
 
 - Added verified **MeitouClient 0.27.0** support (`gameVersion: ">=0.24.0 <0.28.0"`, `refcheck` 74/74 across 0.24.5, 0.25.0, 0.26.2, and 0.27.0).

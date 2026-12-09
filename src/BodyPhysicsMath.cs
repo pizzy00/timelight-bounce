@@ -1,4 +1,4 @@
-﻿// TimeLight Bounce 1.0.0: Pure zero-dependency soft-body physics math, mesh classification,
+﻿// TimeLight Bounce 1.0.2: Pure zero-dependency soft-body physics math, mesh classification,
 // glute virtual-bank weight baking, fallback breast weight baking, and armor stiffness estimation.
 // Designed for 100% deterministic offline unit testing against real Kenshi Ogre meshes.
 using System;
@@ -13,7 +13,6 @@ namespace TimeLightBounce
         OrganicMaleBody = 2,
         HiverBody = 3,
         WornCloth = 4,
-        Hair = 5,
     }
 
     internal readonly record struct SoftBodyTuning(
@@ -62,8 +61,6 @@ namespace TimeLightBounce
         public const int DefaultSpineBone = 12;
         public const int DefaultSpine1Bone = 13;
         public const int DefaultSpine2Bone = 14;
-        public const int DefaultNeckBone = 20;
-        public const int DefaultHeadBone = 21;
         public const int DefaultLBoobBone = 28;
         public const int DefaultRBoobBone = 29;
 
@@ -86,23 +83,6 @@ namespace TimeLightBounce
                 return boneCount + parentBone;
             return -1;
         }
-
-        public static int MapHairBank1Bone(int parentBone, int boneCount)
-        {
-            // Strictly Head and Neck so long hair never collides with male pecs or GearSway backpacks on Spine2.
-            if (parentBone == DefaultHeadBone || parentBone == DefaultNeckBone)
-                return boneCount + parentBone;
-            return -1;
-        }
-
-        // Flowing long-hair spring-pendulum tuning (silky trailing whip on sprint/slash/turns + gentle wind ripple, tight forward clamp to prevent face clip)
-        public static readonly SoftBodyTuning HairTuning = new(
-            Omega: 14.0f, Zeta: 0.28f, Gain: 1.15f, GravitySag: 0.085f,
-            MaxUp: 0.34f, MaxDown: 0.26f, MaxOutward: 0.56f, MaxInward: 0.56f,
-            MaxProtrude: 0.68f, MaxCompress: 0.14f, RotShare: 0.68f, SquashShare: 0.0f);
-
-        public static readonly Vector3 HairPivot = new(MidlineX, 18.25f, -0.45f);
-        public static readonly Vector3 HairLever = new(0.0f, -1.80f, -0.85f);
 
         // Subtle firm muscular pec tuning for male organic models ("not much", crisp recoil on sprint/slash/land)
         public static readonly SoftBodyTuning MalePecTuning = new(
@@ -173,13 +153,9 @@ namespace TimeLightBounce
             if (ContainsAny(p, "/robot/", "skeleton_mk", "robot_", "robot.mesh", "robotic_", "prosthetic", "fishman", "whistler", "animal", "beak", "bonedog", "garru", "bull", "goat", "crab", "spider", "leviathan", "gorillo", "dog_fur", "gorilla_fur", "insect_spikes"))
                 return BodyMeshKind.Excluded;
 
-            // Long human hair meshes (works whether loaded as worn or head part; excludes beards, eyebrows, bald caps, horns, attachments)
-            if (ContainsAny(p, "/hair/", "haircut", "arkhair"))
-            {
-                if (ContainsAny(file, "beard", "eyebrow", "bald", "horn", "attachment", "cap_"))
-                    return BodyMeshKind.Excluded;
-                return BodyMeshKind.Hair;
-            }
+            // Never touch hair, beards, eyebrows, or head attachments
+            if (ContainsAny(p, "/hair/", "haircut", "arkhair") || ContainsAny(file, "beard", "eyebrow"))
+                return BodyMeshKind.Excluded;
 
             if (worn)
             {
@@ -606,124 +582,6 @@ namespace TimeLightBounce
                     newBones = (uint)v0 | ((uint)bs[1] << 8) | ((uint)bs[2] << 16) | ((uint)bs[3] << 24);
                     newWeights = new Vector4(ws[0], ws[1], ws[2], ws[3]);
                 }
-                v.Bones = newBones;
-                v.Weights = newWeights;
-                rigged++;
-            }
-
-            return rigged;
-        }
-
-        /// <summary>
-        /// Bake smooth hanging hair weights into Meitou's native SwayPalette Bank 1 (bc + Head/Neck/Spine2)
-        /// for long hair meshes (vertical span >= 3.0 Kenshi units). Short hair (span < 3.0) stays crisp and untouched.
-        /// Crown/scalp vertices stay 100% pinned to Bank 0 so hair never detaches from the skull.
-        /// </summary>
-        public static int BakeHairWeights(Span<PackedVertexBone> verts, int boneCount)
-        {
-            if (verts.Length < 24 || boneCount <= DefaultHeadBone || boneCount > MaxSupportedRigBones) return 0;
-
-            float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
-            for (int i = 0; i < verts.Length; i++)
-            {
-                float y = verts[i].Position.Y;
-                if (y < minY) minY = y;
-                if (y > maxY) maxY = y;
-            }
-            float spanY = maxY - minY;
-            if (!float.IsFinite(spanY) || spanY < 3.0f) return 0; // Short hair stays crisp and stationary
-
-            // Top 2.15 units cover the crown/scalp; strands below scalpY smoothly ramp into Bank 1 physics
-            float scalpY = maxY - 2.15f;
-            float hangLen = MathF.Max(scalpY - minY, 0.85f);
-
-            int rigged = 0;
-            Span<int> bs = stackalloc int[4];
-            Span<float> ws = stackalloc float[4];
-
-            for (int i = 0; i < verts.Length; i++)
-            {
-                ref var v = ref verts[i];
-                var p = v.Position;
-                if (p.Y >= scalpY) continue;
-
-                float t = Math.Clamp((scalpY - p.Y) / hangLen, 0f, 1f);
-                float g = 0.94f * Smoothstep(0f, 1f, t) * (0.35f + 0.65f * t);
-                // Keep front bangs near the face gentler so they never clip through nose/cheeks
-                if (p.Z > 0.65f && p.Y > scalpY - 1.25f) g *= 0.25f;
-                if (g < 0.02f) continue;
-
-                int n = 0;
-                for (int k = 0; k < 4; k++)
-                {
-                    float wk = v.Weights[k];
-                    if (wk <= 1e-5f) continue;
-                    int bk = (int)((v.Bones >> (8 * k)) & 0xFFu);
-                    if (bk >= boneCount) { n = 0; break; } // already remapped
-                    bool merged = false;
-                    for (int m = 0; m < n; m++)
-                    {
-                        if (bs[m] == bk) { ws[m] += wk; merged = true; break; }
-                    }
-                    if (!merged && n < 4)
-                    {
-                        bs[n] = bk;
-                        ws[n] = wk;
-                        n++;
-                    }
-                }
-                if (n == 0) continue;
-
-                for (int a = 0; a < n - 1; a++)
-                    for (int b = a + 1; b < n; b++)
-                        if (ws[b] > ws[a])
-                        {
-                            (bs[a], bs[b]) = (bs[b], bs[a]);
-                            (ws[a], ws[b]) = (ws[b], ws[a]);
-                        }
-
-                float sumW = 0f;
-                for (int m = 0; m < n; m++) sumW += ws[m];
-                if (sumW <= 1e-5f) continue;
-                float invSum = 1f / sumW;
-                for (int m = 0; m < n; m++) ws[m] *= invSum;
-
-                int v0 = MapHairBank1Bone(bs[0], boneCount);
-                if (v0 < 0) continue;
-
-                uint newBones;
-                Vector4 newWeights;
-                if (n == 1)
-                {
-                    newBones = (uint)bs[0] | ((uint)v0 << 8);
-                    newWeights = new Vector4(1f - g, g, 0f, 0f);
-                }
-                else if (n == 2)
-                {
-                    int v1 = MapHairBank1Bone(bs[1], boneCount);
-                    if (v1 >= 0)
-                    {
-                        newBones = (uint)bs[0] | ((uint)v0 << 8) | ((uint)bs[1] << 16) | ((uint)v1 << 24);
-                        newWeights = new Vector4(ws[0] * (1f - g), ws[0] * g, ws[1] * (1f - g), ws[1] * g);
-                    }
-                    else
-                    {
-                        newBones = (uint)bs[0] | ((uint)v0 << 8) | ((uint)bs[1] << 16);
-                        newWeights = new Vector4(ws[0] * (1f - g), ws[0] * g, ws[1], 0f);
-                    }
-                }
-                else if (n == 3)
-                {
-                    newBones = (uint)bs[0] | ((uint)v0 << 8) | ((uint)bs[1] << 16) | ((uint)bs[2] << 24);
-                    newWeights = new Vector4(ws[0] * (1f - g), ws[0] * g, ws[1], ws[2]);
-                }
-                else
-                {
-                    if (g < 0.45f) continue;
-                    newBones = (uint)v0 | ((uint)bs[1] << 8) | ((uint)bs[2] << 16) | ((uint)bs[3] << 24);
-                    newWeights = new Vector4(ws[0], ws[1], ws[2], ws[3]);
-                }
-
                 v.Bones = newBones;
                 v.Weights = newWeights;
                 rigged++;

@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    TimeLight Bounce 1.0.0: Real-time 120 Hz soft-body breast physics (all female models + synced tops),
+    TimeLight Bounce 1.0.2: Real-time 120 Hz soft-body breast physics (all female models + synced tops),
     glute physics (all organic female & male models + synced pants/skirts/coats), and subtle male chest pec
-    physics for MeitouClient 0.24.x / 0.25.x / 0.26.x.
+    physics for MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x.
     GPL-3.0-or-later.
 
     Build:   dotnet build TimeLightBounce.csproj -c Release -p:GameDir=<folder holding MeitouClient.dll>
@@ -15,7 +15,7 @@
          Each code mod loads into its own AssemblyLoadContext in MeitouClient. -->
     <AssemblyName>Meitou.Tests</AssemblyName>
     <RootNamespace>TimeLightBounce</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Product>TimeLight Bounce</Product>
     <AssemblyTitle>TimeLight Bounce</AssemblyTitle>
     <Description>Real-time 120 Hz soft-body breast, glute, and subtle male pec physics for Kenshi on MeitouClient</Description>

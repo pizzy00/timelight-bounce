@@ -1,15 +1,15 @@
-// TimeLight Bounce 1.0.0: Harmony runtime for MeitouClient 0.24.x / 0.25.x / 0.26.x.
+// TimeLight Bounce 1.0.2: Harmony runtime for MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x.
 // Copyright (C) 2026 TimeLight contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // - Enables Meitou's native SwayPalette (2 * BoneCount = 60 matrices) on humanoid CharacterAssets via
 //   CharacterContent.Build postfix, immune to JIT inlining of PaletteCount.
-// - Maps every virtual glute, male pec, and long-hair bone strictly modulo BoneCount (bc + parentBone)
+// - Maps every virtual glute and male pec bone strictly modulo BoneCount (bc + parentBone)
 //   so any engine Bank 0 -> Bank 1 copy (Freeze, PosePortrait, KO/ragdoll, robots) produces the exact
 //   vanilla rest pose with zero stretched vertices.
 // - Automatically drives native L Boob [28] / R Boob [29] (plus fallback radial rigging for modded female
-//   bodies missing bone 28/29 weights), organic female & male glutes + synced soft clothing, subtle male
-//   chest pecs, and flowing long hair with desert wind using a 120 Hz sub-stepped spring-mass solver.
+//   bodies missing bone 28/29 weights), organic female & male glutes + synced soft clothing, and subtle male
+//   chest pecs using a 120 Hz sub-stepped spring-mass solver.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -37,14 +37,11 @@ namespace TimeLightBounce
         public int Spine = -1;
         public int Spine1 = -1;
         public int Spine2 = -1;
-        public int Neck = -1;
-        public int Head = -1;
         public int LBoob = -1;
         public int RBoob = -1;
         public bool HasBoobs => LBoob >= 0 && RBoob >= 0 && LBoob < BoneCount && RBoob < BoneCount;
         public bool HasMalePecBones => !HasBoobs && Spine1 >= 0 && Spine2 >= 0 && BoneCount <= BodyPhysicsMath.MaxSupportedRigBones;
         public bool HasGluteBones => Pelvis >= 0 && LThigh >= 0 && RThigh >= 0 && BoneCount <= BodyPhysicsMath.MaxSupportedRigBones;
-        public bool HasHairBones => Head >= 0 && Head < BoneCount && BoneCount <= BodyPhysicsMath.MaxSupportedRigBones;
     }
 
     internal sealed class AssetPhysicsProfile
@@ -66,7 +63,6 @@ namespace TimeLightBounce
         public SoftBodySpringState RBoob;
         public SoftBodySpringState LGlute;
         public SoftBodySpringState RGlute;
-        public SoftBodySpringState HairTip;
         public double LastMotionSec = double.NaN;
         public long LastPosed = -1;
         public float PrevLThighY;
@@ -81,7 +77,7 @@ namespace TimeLightBounce
 
     internal static unsafe class BodyPhysicsRuntime
     {
-        public const string Version = "1.0.1";
+        public const string Version = "1.0.2";
         public static string ModFolder = "";
 
         // Live runtime settings (tunable via Settings > Mods > TimeLight Bounce, 'bounce' console command, or bounce_config.json)
@@ -92,8 +88,6 @@ namespace TimeLightBounce
         public static float BoobGain = 1.0f;
         public static float AssGain = 1.0f;
         public static float PecGain = 1.0f;
-        public static float HairGain = 1.25f;
-        public static float HairWind = 1.0f;
         public static float BoobSize = 1.0f;
         public static float AssSize = 1.0f;
         public static float GravityGain = 1.0f;
@@ -105,10 +99,8 @@ namespace TimeLightBounce
         // Telemetry
         public static long BodiesRigged;
         public static long ClothRigged;
-        public static long HairRigged;
         public static long FallbackBoobsRigged;
         public static long GluteVerticesRigged;
-        public static long HairVerticesRigged;
         public static long CharactersStepped;
         public static long PortraitsSynced;
         public static double UsAvg, UsMax;
@@ -184,10 +176,6 @@ namespace TimeLightBounce
                     AssGain = Math.Clamp(agv, 0f, 3.0f);
                 if (r.TryGetProperty("pec_gain", out var pg) && pg.TryGetSingle(out var pgv))
                     PecGain = Math.Clamp(pgv, 0f, 2.5f);
-                if (r.TryGetProperty("hair_gain", out var hg) && hg.TryGetSingle(out var hgv))
-                    HairGain = Math.Clamp(hgv, 0f, 3.0f);
-                if (r.TryGetProperty("hair_wind", out var hw) && hw.TryGetSingle(out var hwv))
-                    HairWind = Math.Clamp(hwv, 0f, 3.0f);
                 if (r.TryGetProperty("boob_size", out var bs) && bs.TryGetSingle(out var bsv))
                     BoobSize = Math.Clamp(bsv, 0.55f, 2.40f);
                 if (r.TryGetProperty("ass_size", out var asz) && asz.TryGetSingle(out var aszv))
@@ -215,7 +203,7 @@ namespace TimeLightBounce
                 if (r.TryGetProperty("min_pixels", out var mp) && mp.TryGetSingle(out var mpv))
                     MinPixels = Math.Clamp(mpv, 0f, 200f);
 
-                Log.Info($"loaded {Path.GetFileName(cfgPath)} preset={ActivePreset} boob={BoobGain:0.00} ass={AssGain:0.00} hair={HairGain:0.00} armor={ArmorDampingOn}");
+                Log.Info($"loaded {Path.GetFileName(cfgPath)} preset={ActivePreset} boob={BoobGain:0.00} ass={AssGain:0.00} pec={PecGain:0.00} armor={ArmorDampingOn}");
             }
             catch (Exception e)
             {
@@ -237,8 +225,6 @@ namespace TimeLightBounce
                         boob_gain = MathF.Round(BoobGain, 3),
                         ass_gain = MathF.Round(AssGain, 3),
                         pec_gain = MathF.Round(PecGain, 3),
-                        hair_gain = MathF.Round(HairGain, 3),
-                        hair_wind = MathF.Round(HairWind, 3),
                         boob_size = MathF.Round(BoobSize, 3),
                         ass_size = MathF.Round(AssSize, 3),
                         gravity_gain = MathF.Round(GravityGain, 3),
@@ -255,8 +241,6 @@ namespace TimeLightBounce
                         boob_gain = MathF.Round(BoobGain, 3),
                         ass_gain = MathF.Round(AssGain, 3),
                         pec_gain = MathF.Round(PecGain, 3),
-                        hair_gain = MathF.Round(HairGain, 3),
-                        hair_wind = MathF.Round(HairWind, 3),
                         boob_size = MathF.Round(BoobSize, 3),
                         ass_size = MathF.Round(AssSize, 3),
                         gravity_gain = MathF.Round(GravityGain, 3),
@@ -339,7 +323,7 @@ namespace TimeLightBounce
         {
             if (bones.Length < bc * 2) return;
             // For exact-modulo Bank 1 (bc + b), copying Bank 0 into Bank 1 gives the exact vanilla rest pose.
-            // If GearSway is active on a skinned backpack, preserve bc+13..29 and only reset glute/hair bones.
+            // If GearSway is active on a skinned backpack, preserve bc+13..29 and only reset glute bones.
             if (!preserveBackpackSway)
             {
                 bones.Slice(0, bc).CopyTo(bones.Slice(bc, bc));
@@ -350,14 +334,12 @@ namespace TimeLightBounce
                 if ((uint)rigMap.LThigh < (uint)bc) bones[bc + rigMap.LThigh] = bones[rigMap.LThigh];
                 if ((uint)rigMap.RThigh < (uint)bc) bones[bc + rigMap.RThigh] = bones[rigMap.RThigh];
                 if ((uint)rigMap.Spine < (uint)bc)  bones[bc + rigMap.Spine]  = bones[rigMap.Spine];
-                if ((uint)rigMap.Neck < (uint)bc)   bones[bc + rigMap.Neck]   = bones[rigMap.Neck];
-                if ((uint)rigMap.Head < (uint)bc)   bones[bc + rigMap.Head]   = bones[rigMap.Head];
             }
         }
 
         // Harmony Postfix on CharacterContent.PrepareMesh:
-        // Automatically rigs exact-modulo Bank 1 glute/pec/hair weights on organic bodies, soft worn clothing,
-        // and long hair meshes, plus fallback native L/R Boob weighting on modded female bodies missing bone 28/29.
+        // Automatically rigs exact-modulo Bank 1 glute and male pec weights on organic bodies and soft worn clothing,
+        // plus fallback native L/R Boob weighting on modded female bodies missing bone 28/29.
         public static void PrepareMeshPostfix(
             string path,
             int? boneCount,
@@ -382,10 +364,8 @@ namespace TimeLightBounce
 
                 bool isWornCloth = kind == BodyMeshKind.WornCloth;
                 bool isFemaleHint = kind == BodyMeshKind.OrganicFemaleBody;
-                bool isHair = kind == BodyMeshKind.Hair;
                 int totalGluteVerts = 0;
                 int totalFallbackBoobVerts = 0;
-                int totalHairVerts = 0;
 
                 for (int pi = 0; pi < parts.Length; pi++)
                 {
@@ -406,23 +386,14 @@ namespace TimeLightBounce
                     }
 
                     int fb = 0;
-                    int gl = 0;
-                    int hr = 0;
-                    if (isHair)
-                    {
-                        hr = BodyPhysicsMath.BakeHairWeights(buf, bc);
-                    }
-                    else
-                    {
-                        if (isFemaleHint)
-                            fb = BodyPhysicsMath.BakeFallbackBoobWeights(buf, bc, isFemaleBodyHint: true);
-                        else if (kind == BodyMeshKind.OrganicMaleBody)
-                            fb = BodyPhysicsMath.BakeMalePecWeights(buf, bc, isMaleBody: true);
+                    if (isFemaleHint)
+                        fb = BodyPhysicsMath.BakeFallbackBoobWeights(buf, bc, isFemaleBodyHint: true);
+                    else if (kind == BodyMeshKind.OrganicMaleBody)
+                        fb = BodyPhysicsMath.BakeMalePecWeights(buf, bc, isMaleBody: true);
 
-                        gl = BodyPhysicsMath.BakeGluteWeights(buf, bc, isWornCloth);
-                    }
+                    int gl = BodyPhysicsMath.BakeGluteWeights(buf, bc, isWornCloth);
 
-                    if (fb > 0 || gl > 0 || hr > 0)
+                    if (fb > 0 || gl > 0)
                     {
                         for (int vi = 0; vi < src.Length; vi++)
                         {
@@ -431,7 +402,6 @@ namespace TimeLightBounce
                         }
                         totalFallbackBoobVerts += fb;
                         totalGluteVerts += gl;
-                        totalHairVerts += hr;
                     }
                 }
 
@@ -443,11 +413,6 @@ namespace TimeLightBounce
                 }
                 if (totalFallbackBoobVerts > 0)
                     System.Threading.Interlocked.Increment(ref FallbackBoobsRigged);
-                if (totalHairVerts > 0)
-                {
-                    System.Threading.Interlocked.Add(ref HairVerticesRigged, totalHairVerts);
-                    System.Threading.Interlocked.Increment(ref HairRigged);
-                }
             }
             catch (Exception e)
             {
@@ -457,7 +422,7 @@ namespace TimeLightBounce
         }
 
         // Harmony Postfix on CharacterRenderer.BeginPortraitPose(PortraitRequest request, int index):
-        // Copies Bank 0 into Bank 1 for portraits so glutes, pecs, and hair stay exact in UI portraits.
+        // Copies Bank 0 into Bank 1 for portraits so glutes and pecs stay exact in UI portraits.
         public static void BeginPortraitPosePostfix(CharacterRenderer __instance, int index)
         {
             try
@@ -493,7 +458,7 @@ namespace TimeLightBounce
         }
 
         // Harmony Postfix on CharacterRenderer.Sway(in Live l, CharState state, PoseScratch scratch):
-        // Steps independent 120 Hz soft-body springs per character (L/R Boob or Male Pec, L/R Glute, Long Hair)
+        // Steps independent 120 Hz soft-body springs per character (L/R Boob or Male Pec, L/R Glute)
         // and writes native L/R Boob bones [28, 29] plus exact-modulo Bank 1 slots (bc + parentBone).
         public static void SwayPostfix(CharacterRenderer __instance, object state)
         {
@@ -603,7 +568,7 @@ namespace TimeLightBounce
                     }
                 }
 
-                // 2. GLUTE / ASS, SUBTLE MALE PEC, AND LONG HAIR PHYSICS (exact-modulo Bank 1: bc + parentBone)
+                // 2. GLUTE / ASS AND SUBTLE MALE PEC PHYSICS (exact-modulo Bank 1: bc + parentBone)
                 if (hasBank1)
                 {
                     // 2a. Subtle male muscular pec bounce on bc + Spine1 / bc + Spine2 (skipped if wearing a skinned backpack)
@@ -686,31 +651,6 @@ namespace TimeLightBounce
                         bones[bc + rigMap.RThigh] = dRG * bones[rigMap.RThigh];
                         if (rigMap.Spine >= 0 && rigMap.Spine < bc) bones[bc + rigMap.Spine] = dCenter * bones[rigMap.Spine];
                     }
-
-                    // 2c. Long hair spring-pendulum + desert wind physics on bc + Head / bc + Neck
-                    if (rigMap.HasHairBones && HairGain > 0.001f)
-                    {
-                        Matrix4x4 headW = bones[rigMap.Head] * world;
-                        float windPhase = (float)(now * 2.35 + (state.GetHashCode() & 127) * 0.13);
-                        Vector3 windImpulse = HairWind > 0.001f
-                            ? new Vector3(
-                                (0.14f * MathF.Sin(windPhase) + 0.07f * MathF.Cos(windPhase * 1.73f)) * HairWind,
-                                (0.04f * MathF.Sin(windPhase * 2.10f)) * HairWind,
-                                (-0.16f - 0.10f * MathF.Sin(windPhase * 0.85f)) * HairWind)
-                            : Vector3.Zero;
-
-                        Matrix4x4 dHairTip = BodyPhysicsMath.StepSoftBody(
-                            ref pState.HairTip, in headW,
-                            BodyPhysicsMath.HairPivot, BodyPhysicsMath.HairLever,
-                            isLeftSide: true, facesForward: false,
-                            dt, in BodyPhysicsMath.HairTuning, HairGain, 1.0f, GravityGain,
-                            windImpulse, snap);
-
-                        Matrix4x4 dHairMid = Matrix4x4.Lerp(Matrix4x4.Identity, dHairTip, 0.55f);
-                        bones[bc + rigMap.Head] = dHairTip * bones[rigMap.Head];
-                        if (rigMap.Neck >= 0 && rigMap.Neck < bc)
-                            bones[bc + rigMap.Neck] = dHairMid * bones[rigMap.Neck];
-                    }
                 }
 
                 CharactersStepped++;
@@ -738,8 +678,6 @@ namespace TimeLightBounce
                 Spine = r.Handle("Bip01 Spine") ?? -1,
                 Spine1 = r.Handle("Bip01 Spine1") ?? -1,
                 Spine2 = r.Handle("Bip01 Spine2") ?? -1,
-                Neck = r.Handle("Bip01 Neck") ?? -1,
-                Head = r.Handle("Bip01 Head") ?? -1,
                 LBoob = r.Handle("L Boob") ?? -1,
                 RBoob = r.Handle("R Boob") ?? -1,
             });
@@ -821,8 +759,6 @@ namespace TimeLightBounce
                 boob_gain = MathF.Round(BoobGain, 3),
                 ass_gain = MathF.Round(AssGain, 3),
                 pec_gain = MathF.Round(PecGain, 3),
-                hair_gain = MathF.Round(HairGain, 3),
-                hair_wind = MathF.Round(HairWind, 3),
                 boob_size = MathF.Round(BoobSize, 3),
                 ass_size = MathF.Round(AssSize, 3),
                 gravity_gain = MathF.Round(GravityGain, 3),
@@ -835,10 +771,8 @@ namespace TimeLightBounce
                 ragdoll_physics = RagdollPhysicsOn,
                 bodies_rigged = BodiesRigged,
                 cloth_rigged = ClothRigged,
-                hair_rigged = HairRigged,
                 fallback_boobs_rigged = FallbackBoobsRigged,
                 glute_verts_rigged = GluteVerticesRigged,
-                hair_verts_rigged = HairVerticesRigged,
                 tracked_chars = liveTracked,
                 steps = CharactersStepped,
                 portraits_synced = PortraitsSynced,
@@ -867,7 +801,6 @@ namespace TimeLightBounce
                         r_boob = new[] { MathF.Round(st.RBoob.LastLocalDisp.X, 4), MathF.Round(st.RBoob.LastLocalDisp.Y, 4), MathF.Round(st.RBoob.LastLocalDisp.Z, 4) },
                         l_glute = new[] { MathF.Round(st.LGlute.LastLocalDisp.X, 4), MathF.Round(st.LGlute.LastLocalDisp.Y, 4), MathF.Round(st.LGlute.LastLocalDisp.Z, 4) },
                         r_glute = new[] { MathF.Round(st.RGlute.LastLocalDisp.X, 4), MathF.Round(st.RGlute.LastLocalDisp.Y, 4), MathF.Round(st.RGlute.LastLocalDisp.Z, 4) },
-                        hair_tip = new[] { MathF.Round(st.HairTip.LastLocalDisp.X, 4), MathF.Round(st.HairTip.LastLocalDisp.Y, 4), MathF.Round(st.HairTip.LastLocalDisp.Z, 4) },
                     });
                 }
             }

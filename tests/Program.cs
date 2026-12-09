@@ -228,59 +228,13 @@ if (!string.IsNullOrEmpty(meshDir) && Directory.Exists(meshDir))
     VerifyRealMesh("trousers_m.mesh", worn: true, expectGlutes: true, expectFallbackBoob: false);
 }
 
-Console.WriteLine("\n=== 5. Long Hair Physics Tests ===");
+Console.WriteLine("\n=== 5. Hair & Beard Exclusion Tests ===");
 {
-    Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/arkhaircut03F.mesh", true, false, false, false) == BodyMeshKind.Hair, "arkhaircut03F -> Hair");
-    Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/arkhaircut08Fem.mesh", false, false, false, false) == BodyMeshKind.Hair, "arkhaircut08Fem -> Hair");
-    Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/Haircut_Female05.mesh", true, false, false, false) == BodyMeshKind.Hair, "Haircut_Female05 -> Hair");
+    Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/arkhaircut03F.mesh", true, false, false, false) == BodyMeshKind.Excluded, "arkhaircut03F (worn) -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/arkhaircut08Fem.mesh", false, false, false, false) == BodyMeshKind.Excluded, "arkhaircut08Fem (unworn) -> Excluded");
+    Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/Haircut_Female05.mesh", true, false, false, false) == BodyMeshKind.Excluded, "Haircut_Female05 -> Excluded");
     Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/arkbeard01.mesh", true, false, false, false) == BodyMeshKind.Excluded, "arkbeard01 -> Excluded");
     Check(BodyPhysicsMath.ClassifyMesh("data/character/hair/meshes/dog_fur.mesh", true, false, false, false) == BodyMeshKind.Excluded, "dog_fur -> Excluded");
-
-    var longHair = new PackedVertexBone[60];
-    for (int i = 0; i < 60; i++)
-    {
-        float y = 13.2f + (7.5f * i / 59f);
-        longHair[i] = new PackedVertexBone { Position = new Vector3(0f, y, -1.2f), Normal = new Vector3(0f, 0f, -1f), Bones = 21u, Weights = new Vector4(1f, 0f, 0f, 0f) };
-    }
-    int riggedLong = BodyPhysicsMath.BakeHairWeights(longHair, 30);
-    Check(riggedLong >= 30 && riggedLong < 55, "Long hair rigs hanging strands and keeps crown pinned", $"rigged={riggedLong}/60");
-    Check(longHair[59].Bones == 21u && longHair[59].Weights.X == 1f, "Crown vertex stays 100% pinned to Bank 0 Head");
-    Check(((longHair[0].Bones >> 8) & 0xFFu) == 51u && longHair[0].Weights.Y > 0.85f, "Tip vertex blends smoothly to Bank 1 Head (bc+21=51)", $"tipW={longHair[0].Weights.Y:0.00}");
-
-    var shortHair = new PackedVertexBone[40];
-    for (int i = 0; i < 40; i++)
-    {
-        float y = 17.1f + (2.4f * i / 39f);
-        shortHair[i] = new PackedVertexBone { Position = new Vector3(0f, y, -0.8f), Normal = new Vector3(0f, 0f, -1f), Bones = 21u, Weights = new Vector4(1f, 0f, 0f, 0f) };
-    }
-    int riggedShort = BodyPhysicsMath.BakeHairWeights(shortHair, 30);
-    Check(riggedShort == 0, "Short hair (dy=2.4) stays crisp and untouched", $"rigged={riggedShort}");
-
-    SoftBodySpringState hst = default;
-    bool hFinite = true;
-    float hMax = 0f;
-    for (int f = 0; f < 5000; f++)
-    {
-        float t = f / 60f;
-        float dt = (f % 150 == 0) ? 0f : 1f / 60f;
-        var headW = Matrix4x4.CreateRotationY(t * 2.4f) * Matrix4x4.CreateTranslation(MathF.Sin(t) * 20f, MathF.Sin(t * 10f) * 0.4f, t * 18f);
-        var wind = new Vector3(0.14f * MathF.Sin(t * 2.35f), 0.04f * MathF.Sin(t * 4.9f), -0.18f);
-        var m = BodyPhysicsMath.StepSoftBody(ref hst, in headW, BodyPhysicsMath.HairPivot, BodyPhysicsMath.HairLever, true, false, dt, in BodyPhysicsMath.HairTuning, 1.25f, 1.0f, 1.0f, wind, f == 0);
-        if (!IsMatFinite(m)) { hFinite = false; break; }
-        hMax = MathF.Max(hMax, hst.LastLocalDisp.Length());
-    }
-    Check(hFinite && hMax > 0.10f && hMax < 1.20f, "Hair spring + wind 5,000-frame stability & lively swing", $"hMax={hMax:0.000}");
-    Check(BodyPhysicsMath.MapHairBank1Bone(BodyPhysicsMath.DefaultSpine2Bone, 30) == -1, "MapHairBank1Bone excludes Spine2 (zero male pec / backpack collision)");
-
-    // Centered hair vertical bounce must stay 100% left/right symmetric (zero roll drift)
-    SoftBodySpringState sym = default;
-    var h0 = Matrix4x4.Identity;
-    BodyPhysicsMath.StepSoftBody(ref sym, in h0, BodyPhysicsMath.HairPivot, BodyPhysicsMath.HairLever, true, false, 0f, in BodyPhysicsMath.HairTuning, 1.25f, 1f, 0f, Vector3.Zero, true);
-    var hUp = Matrix4x4.CreateTranslation(0f, 0.55f, 0f);
-    var hm = BodyPhysicsMath.StepSoftBody(ref sym, in hUp, BodyPhysicsMath.HairPivot, BodyPhysicsMath.HairLever, true, false, 1f / 60f, in BodyPhysicsMath.HairTuning, 1.25f, 1f, 0f, Vector3.Zero, false);
-    var tipL = Vector3.Transform(BodyPhysicsMath.HairPivot + new Vector3(0.5f, -2.5f, -0.5f), hm);
-    var tipR = Vector3.Transform(BodyPhysicsMath.HairPivot + new Vector3(-0.5f, -2.5f, -0.5f), hm);
-    Check(MathF.Abs(tipL.Y - tipR.Y) < 1e-4f, "Centered hair vertical bounce has zero asymmetric roll", $"dyLR={MathF.Abs(tipL.Y - tipR.Y):0.00000}");
 }
 
 Console.WriteLine($"\n=== SUMMARY: {pass} passed, {fail} failed ===");

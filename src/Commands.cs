@@ -14,8 +14,8 @@ namespace TimeLightBounce
         static readonly ConditionalWeakTable<DevConsole, object> Seen = new();
         static readonly object Registered = new();
 
-        const string Usage = "status | on | off | preset <subtle|realistic|lively|anime> | boob <gain> | ass <gain> | pec <gain> | hair <gain> | wind <gain> | boobsize <0.55..2.4> | asssize <0.55..2.4> | gravity <gain> | stiffness <val> | damping <val> | armor <on|off> | hivers <on|off> | ragdoll <on|off> | save | inspect";
-        const string Desc = "TimeLight Bounce 1.0.1: Real-time 120 Hz soft-body breast physics (females), glute physics (females & males + synced cloth), subtle male pec physics, and long hair physics.";
+        const string Usage = "status | on | off | preset <subtle|realistic|lively|anime> | boob <gain> | ass <gain> | pec <gain> | boobsize <0.55..2.4> | asssize <0.55..2.4> | gravity <gain> | stiffness <val> | damping <val> | armor <on|off> | hivers <on|off> | ragdoll <on|off> | save | inspect";
+        const string Desc = "TimeLight Bounce 1.0.2: Real-time 120 Hz soft-body breast physics (females), glute physics (females & males + synced cloth), and subtle male pec physics.";
 
         public static void ExecutePrefix(DevConsole __instance)
         {
@@ -84,17 +84,6 @@ namespace TimeLightBounce
                         if (args.Count < 2 || !TryFloat(args[1], out var pg)) return (false, "usage: bounce pec <0..2.5>");
                         BodyPhysicsRuntime.PecGain = Math.Clamp(pg, 0f, 2.5f);
                         res = (true, "bounce pec_gain=" + BodyPhysicsRuntime.PecGain.ToString("0.00", CultureInfo.InvariantCulture));
-                        break;
-                    case "hair":
-                        if (args.Count < 2 || !TryFloat(args[1], out var hg)) return (false, "usage: bounce hair <0..3>");
-                        BodyPhysicsRuntime.HairGain = Math.Clamp(hg, 0f, 3.0f);
-                        res = (true, "bounce hair_gain=" + BodyPhysicsRuntime.HairGain.ToString("0.00", CultureInfo.InvariantCulture));
-                        break;
-                    case "wind":
-                    case "hairwind":
-                        if (args.Count < 2 || !TryFloat(args[1], out var hw)) return (false, "usage: bounce wind <0..3>");
-                        BodyPhysicsRuntime.HairWind = Math.Clamp(hw, 0f, 3.0f);
-                        res = (true, "bounce hair_wind=" + BodyPhysicsRuntime.HairWind.ToString("0.00", CultureInfo.InvariantCulture));
                         break;
                     case "boobsize":
                     case "chestsize":

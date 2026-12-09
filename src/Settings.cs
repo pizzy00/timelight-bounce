@@ -8,7 +8,7 @@ namespace TimeLightBounce
 {
     public sealed class BounceModSettings
     {
-        [Setting("Enable TimeLight Bounce", Hint = "Master switch for 120 Hz soft-body breast, glute, male pec, and long hair physics")]
+        [Setting("Enable TimeLight Bounce", Hint = "Master switch for 120 Hz soft-body breast, glute, and subtle male pec physics")]
         public bool On { get; set; } = true;
 
         [Setting("Physics preset", Hint = "Curated soft-body feel: subtle, realistic, lively (default), anime, or custom",
@@ -23,12 +23,6 @@ namespace TimeLightBounce
 
         [Setting("Male chest pec gain", Hint = "Subtle muscular chest recoil on male organic characters (skipped while wearing a skinned backpack)", Min = 0.0, Max = 2.5, Step = 0.05)]
         public float PecGain { get; set; } = 1.0f;
-
-        [Setting("Long hair physics gain", Hint = "Spring-pendulum motion intensity for long hanging hair meshes", Min = 0.0, Max = 3.0, Step = 0.05)]
-        public float HairGain { get; set; } = 1.25f;
-
-        [Setting("Hair desert wind", Hint = "Ambient wasteland breeze sway for long hair (0 = inertia only)", Min = 0.0, Max = 3.0, Step = 0.05)]
-        public float HairWind { get; set; } = 1.0f;
 
         [Setting("Chest / bust size scale", Hint = "Visual volume multiplier for female bust and male chest pecs (1.0 = vanilla body sliders)", Min = 0.55, Max = 2.40, Step = 0.05)]
         public float BoobSize { get; set; } = 1.0f;
@@ -106,12 +100,6 @@ namespace TimeLightBounce
                 case nameof(BounceModSettings.PecGain):
                     BodyPhysicsRuntime.PecGain = Math.Clamp(_settings.PecGain, 0f, 2.5f);
                     break;
-                case nameof(BounceModSettings.HairGain):
-                    BodyPhysicsRuntime.HairGain = Math.Clamp(_settings.HairGain, 0f, 3.0f);
-                    break;
-                case nameof(BounceModSettings.HairWind):
-                    BodyPhysicsRuntime.HairWind = Math.Clamp(_settings.HairWind, 0f, 3.0f);
-                    break;
                 case nameof(BounceModSettings.BoobSize):
                     BodyPhysicsRuntime.BoobSize = Math.Clamp(_settings.BoobSize, 0.55f, 2.40f);
                     break;
@@ -160,8 +148,6 @@ namespace TimeLightBounce
                 _settings.BoobGain = BodyPhysicsRuntime.BoobGain;
                 _settings.AssGain = BodyPhysicsRuntime.AssGain;
                 _settings.PecGain = BodyPhysicsRuntime.PecGain;
-                _settings.HairGain = BodyPhysicsRuntime.HairGain;
-                _settings.HairWind = BodyPhysicsRuntime.HairWind;
                 _settings.BoobSize = BodyPhysicsRuntime.BoobSize;
                 _settings.AssSize = BodyPhysicsRuntime.AssSize;
                 _settings.GravityGain = BodyPhysicsRuntime.GravityGain;

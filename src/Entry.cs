@@ -1,4 +1,4 @@
-// TimeLight Bounce 1.0.0: standalone MeitouClient 0.24.x / 0.25.x / 0.26.x code mod entry point.
+// TimeLight Bounce 1.0.2: standalone MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x code mod entry point.
 // Copyright (C) 2026 TimeLight contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
@@ -73,7 +73,7 @@ namespace TimeLightBounce
                 h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.BuildAssetPostfix)), null, null);
             });
 
-            Try("CharacterContent.PrepareMesh (auto-rig glutes, male pecs, long hair, and fallback female boobs)", () =>
+            Try("CharacterContent.PrepareMesh (auto-rig glutes, male pecs, and fallback female boobs)", () =>
             {
                 var m = AccessTools.Method(typeof(CharacterContent), "PrepareMesh")
                     ?? throw new MissingMethodException("CharacterContent.PrepareMesh");

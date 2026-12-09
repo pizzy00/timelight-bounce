@@ -31,5 +31,5 @@ if __name__ == "__main__":
     make_mod(
         dst,
         "TimeLight contributors",
-        "TimeLight Bounce 1.0.0: real-time 120 Hz soft-body breast physics for all female models, glute physics for all organic female and male models (including synced soft clothing), and subtle male chest pec physics for MeitouClient.",
+        "TimeLight Bounce: real-time 120 Hz soft-body breast physics for all female models, glute physics for all organic female and male models (including synced soft clothing), and subtle male chest pec physics for MeitouClient.",
     )
