@@ -4,7 +4,7 @@
 
 Real-time 120 Hz soft-body breast, glute, subtle male chest pec, and flowing long-hair physics for Kenshi on [MeitouClient](https://github.com/VlcekM/MeitouClient).
 
-**Requires MeitouClient 0.24.x, 0.25.x, or 0.26.x.** It does not work on stock Kenshi or RE_Kenshi.
+**Requires MeitouClient 0.24.x, 0.25.x, 0.26.x, or 0.27.x.** It does not work on stock Kenshi or RE_Kenshi.
 
 ## Features
 
@@ -42,7 +42,7 @@ Real-time 120 Hz soft-body breast, glute, subtle male chest pec, and flowing lon
 
 ## Install
 
-1. Download `TimeLightBounce-1.0.0.zip` from the [Releases](https://github.com/pizzy00/timelight-bounce/releases) page.
+1. Download `TimeLightBounce-1.0.1.zip` from the [Releases](https://github.com/pizzy00/timelight-bounce/releases) page.
 2. Extract the `TimeLightBounce` folder into your Kenshi `mods` directory so `mods/TimeLightBounce/meitou.json` exists.
 3. Enable **TimeLight Bounce** in the MeitouClient launcher.
 

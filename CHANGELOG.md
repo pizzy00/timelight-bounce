@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1
+
+- Added verified **MeitouClient 0.27.0** support (`gameVersion: ">=0.24.0 <0.28.0"`, `refcheck` 74/74 across 0.24.5, 0.25.0, 0.26.2, and 0.27.0).
+- Prevented `BakeMalePecWeights` from touching female body meshes arriving under generic or numeric cache filenames by checking chest-region bone 28/29 weights and female bust protrusion depth.
+- Restricted long-hair Bank 1 mapping strictly to `Head` and `Neck` (removing `Spine2`) so long hair never collides with male chest pecs or `GearSway` backpacks.
+- Fixed slight asymmetric roll drift during vertical bounce on centered hair meshes.
+- Aligned `BounceModSettings` default `Stiffness`/`Damping` (`19.0 / 0.29`) with the `lively` preset and avoided writing `stiffness`/`damping` overrides into `bounce_config.json` unless `custom` preset is active.
+- Expanded offline unit & real-mesh test suite to 76 passing checks.
+
 ## 1.0.0
 
 - Initial public release of **TimeLight Bounce** for MeitouClient 0.24.x, 0.25.x, and 0.26.x.

@@ -15,7 +15,7 @@
          Each code mod loads into its own AssemblyLoadContext in MeitouClient. -->
     <AssemblyName>Meitou.Tests</AssemblyName>
     <RootNamespace>TimeLightBounce</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>TimeLight Bounce</Product>
     <AssemblyTitle>TimeLight Bounce</AssemblyTitle>
     <Description>Real-time 120 Hz soft-body breast, glute, and subtle male pec physics for Kenshi on MeitouClient</Description>

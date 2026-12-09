@@ -213,6 +213,14 @@ if (!string.IsNullOrEmpty(meshDir) && Directory.Exists(meshDir))
         int glutes = BodyPhysicsMath.BakeGluteWeights(mv, 30, false);
         Check(pecs > 80 && glutes > 200, $"{mfile}: male pec + glute co-rigging", $"pecs={pecs} glutes={glutes}");
     }
+    foreach (var ffile in new[] { "human_female.mesh", "bone_female.mesh" })
+    {
+        string full = Path.Combine(meshDir, ffile);
+        if (!File.Exists(full)) continue;
+        var fv = LoadOgreMeshVerts(full);
+        int malePecsOnFemale = BodyPhysicsMath.BakeMalePecWeights(fv, 30, true);
+        Check(malePecsOnFemale == 0, $"{ffile}: BakeMalePecWeights rejects female meshes (even generic filename)", $"pecs={malePecsOnFemale}");
+    }
     VerifyRealMesh("Skeleton_MkII.mesh", worn: false, expectGlutes: false, expectFallbackBoob: false);
     VerifyRealMesh("Assasian1_cloth_F.mesh", worn: true, expectGlutes: true, expectFallbackBoob: false);
     VerifyRealMesh("RagArmoured_Bottom_F.mesh", worn: true, expectGlutes: true, expectFallbackBoob: false);
@@ -262,6 +270,17 @@ Console.WriteLine("\n=== 5. Long Hair Physics Tests ===");
         hMax = MathF.Max(hMax, hst.LastLocalDisp.Length());
     }
     Check(hFinite && hMax > 0.10f && hMax < 1.20f, "Hair spring + wind 5,000-frame stability & lively swing", $"hMax={hMax:0.000}");
+    Check(BodyPhysicsMath.MapHairBank1Bone(BodyPhysicsMath.DefaultSpine2Bone, 30) == -1, "MapHairBank1Bone excludes Spine2 (zero male pec / backpack collision)");
+
+    // Centered hair vertical bounce must stay 100% left/right symmetric (zero roll drift)
+    SoftBodySpringState sym = default;
+    var h0 = Matrix4x4.Identity;
+    BodyPhysicsMath.StepSoftBody(ref sym, in h0, BodyPhysicsMath.HairPivot, BodyPhysicsMath.HairLever, true, false, 0f, in BodyPhysicsMath.HairTuning, 1.25f, 1f, 0f, Vector3.Zero, true);
+    var hUp = Matrix4x4.CreateTranslation(0f, 0.55f, 0f);
+    var hm = BodyPhysicsMath.StepSoftBody(ref sym, in hUp, BodyPhysicsMath.HairPivot, BodyPhysicsMath.HairLever, true, false, 1f / 60f, in BodyPhysicsMath.HairTuning, 1.25f, 1f, 0f, Vector3.Zero, false);
+    var tipL = Vector3.Transform(BodyPhysicsMath.HairPivot + new Vector3(0.5f, -2.5f, -0.5f), hm);
+    var tipR = Vector3.Transform(BodyPhysicsMath.HairPivot + new Vector3(-0.5f, -2.5f, -0.5f), hm);
+    Check(MathF.Abs(tipL.Y - tipR.Y) < 1e-4f, "Centered hair vertical bounce has zero asymmetric roll", $"dyLR={MathF.Abs(tipL.Y - tipR.Y):0.00000}");
 }
 
 Console.WriteLine($"\n=== SUMMARY: {pass} passed, {fail} failed ===");

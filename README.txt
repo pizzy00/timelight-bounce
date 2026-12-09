@@ -1,8 +1,8 @@
-TimeLight Bounce 1.0.0
+TimeLight Bounce 1.0.1
 ======================
 
 Real-time 120 Hz soft-body breast, glute, subtle male chest pec, and flowing long-hair
-physics for Kenshi on MeitouClient (0.24.x, 0.25.x, and 0.26.x).
+physics for Kenshi on MeitouClient (0.24.x, 0.25.x, 0.26.x, and 0.27.x).
 
 Does NOT work on stock Kenshi or RE_Kenshi.
 

@@ -4,6 +4,6 @@
   "apiVersion": 2,
   "entry": "TimeLightBounce.BounceEntry",
   "assemblies": ["Meitou.Tests.dll"],
-  "version": "1.0.0",
-  "gameVersion": ">=0.24.0 <0.27.0"
+  "version": "1.0.1",
+  "gameVersion": ">=0.24.0 <0.28.0"
 }

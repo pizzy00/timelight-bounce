@@ -40,10 +40,10 @@ namespace TimeLightBounce
         public float GravityGain { get; set; } = 1.0f;
 
         [Setting("Spring stiffness (omega)", Hint = "Higher values snap back faster; lower values feel softer and heavier", Min = 10.0, Max = 40.0, Step = 0.5)]
-        public float Stiffness { get; set; } = 17.5f;
+        public float Stiffness { get; set; } = 19.0f;
 
         [Setting("Spring damping (zeta)", Hint = "Higher values settle sooner; lower values allow more secondary bounce", Min = 0.14, Max = 0.90, Step = 0.02)]
-        public float Damping { get; set; } = 0.25f;
+        public float Damping { get; set; } = 0.29f;
 
         [Setting("Armor stiffness damping", Hint = "Heavy plate and leather armor naturally reduce bounce compared to cloth or bare skin")]
         public bool ArmorDamping { get; set; } = true;

@@ -15,7 +15,7 @@ namespace TimeLightBounce
         static readonly object Registered = new();
 
         const string Usage = "status | on | off | preset <subtle|realistic|lively|anime> | boob <gain> | ass <gain> | pec <gain> | hair <gain> | wind <gain> | boobsize <0.55..2.4> | asssize <0.55..2.4> | gravity <gain> | stiffness <val> | damping <val> | armor <on|off> | hivers <on|off> | ragdoll <on|off> | save | inspect";
-        const string Desc = "TimeLight Bounce 1.0.0: Real-time 120 Hz soft-body breast physics (females), glute physics (females & males + synced cloth), subtle male pec physics, and long hair physics.";
+        const string Desc = "TimeLight Bounce 1.0.1: Real-time 120 Hz soft-body breast physics (females), glute physics (females & males + synced cloth), subtle male pec physics, and long hair physics.";
 
         public static void ExecutePrefix(DevConsole __instance)
         {

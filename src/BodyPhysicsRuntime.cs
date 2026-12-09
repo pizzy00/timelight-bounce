@@ -81,7 +81,7 @@ namespace TimeLightBounce
 
     internal static unsafe class BodyPhysicsRuntime
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         public static string ModFolder = "";
 
         // Live runtime settings (tunable via Settings > Mods > TimeLight Bounce, 'bounce' console command, or bounce_config.json)
@@ -229,24 +229,41 @@ namespace TimeLightBounce
             {
                 if (string.IsNullOrEmpty(ModFolder)) return false;
                 string cfgPath = Path.Combine(ModFolder, "bounce_config.json");
-                string json = JsonSerializer.Serialize(new
-                {
-                    on = On,
-                    preset = ActivePreset,
-                    boob_gain = MathF.Round(BoobGain, 3),
-                    ass_gain = MathF.Round(AssGain, 3),
-                    pec_gain = MathF.Round(PecGain, 3),
-                    hair_gain = MathF.Round(HairGain, 3),
-                    hair_wind = MathF.Round(HairWind, 3),
-                    boob_size = MathF.Round(BoobSize, 3),
-                    ass_size = MathF.Round(AssSize, 3),
-                    gravity_gain = MathF.Round(GravityGain, 3),
-                    stiffness = MathF.Round(BoobTuning.Omega, 2),
-                    damping = MathF.Round(BoobTuning.Zeta, 3),
-                    armor_damping = ArmorDampingOn,
-                    include_hivers = IncludeHivers,
-                    ragdoll_physics = RagdollPhysicsOn,
-                }, SaveJsonOptions);
+                string json = ActivePreset == "custom"
+                    ? JsonSerializer.Serialize(new
+                    {
+                        on = On,
+                        preset = ActivePreset,
+                        boob_gain = MathF.Round(BoobGain, 3),
+                        ass_gain = MathF.Round(AssGain, 3),
+                        pec_gain = MathF.Round(PecGain, 3),
+                        hair_gain = MathF.Round(HairGain, 3),
+                        hair_wind = MathF.Round(HairWind, 3),
+                        boob_size = MathF.Round(BoobSize, 3),
+                        ass_size = MathF.Round(AssSize, 3),
+                        gravity_gain = MathF.Round(GravityGain, 3),
+                        stiffness = MathF.Round(BoobTuning.Omega, 2),
+                        damping = MathF.Round(BoobTuning.Zeta, 3),
+                        armor_damping = ArmorDampingOn,
+                        include_hivers = IncludeHivers,
+                        ragdoll_physics = RagdollPhysicsOn,
+                    }, SaveJsonOptions)
+                    : JsonSerializer.Serialize(new
+                    {
+                        on = On,
+                        preset = ActivePreset,
+                        boob_gain = MathF.Round(BoobGain, 3),
+                        ass_gain = MathF.Round(AssGain, 3),
+                        pec_gain = MathF.Round(PecGain, 3),
+                        hair_gain = MathF.Round(HairGain, 3),
+                        hair_wind = MathF.Round(HairWind, 3),
+                        boob_size = MathF.Round(BoobSize, 3),
+                        ass_size = MathF.Round(AssSize, 3),
+                        gravity_gain = MathF.Round(GravityGain, 3),
+                        armor_damping = ArmorDampingOn,
+                        include_hivers = IncludeHivers,
+                        ragdoll_physics = RagdollPhysicsOn,
+                    }, SaveJsonOptions);
                 File.WriteAllText(cfgPath, json);
                 return true;
             }
@@ -670,7 +687,7 @@ namespace TimeLightBounce
                         if (rigMap.Spine >= 0 && rigMap.Spine < bc) bones[bc + rigMap.Spine] = dCenter * bones[rigMap.Spine];
                     }
 
-                    // 2c. Long hair spring-pendulum + desert wind physics on bc + Head / bc + Neck (and bc + Spine2 for female no-backpack long drapes)
+                    // 2c. Long hair spring-pendulum + desert wind physics on bc + Head / bc + Neck
                     if (rigMap.HasHairBones && HairGain > 0.001f)
                     {
                         Matrix4x4 headW = bones[rigMap.Head] * world;
@@ -693,8 +710,6 @@ namespace TimeLightBounce
                         bones[bc + rigMap.Head] = dHairTip * bones[rigMap.Head];
                         if (rigMap.Neck >= 0 && rigMap.Neck < bc)
                             bones[bc + rigMap.Neck] = dHairMid * bones[rigMap.Neck];
-                        if (!hasBackpackSway && profile.HasFemaleBoobs && rigMap.Spine2 >= 0 && rigMap.Spine2 < bc)
-                            bones[bc + rigMap.Spine2] = dHairTip * bones[rigMap.Spine2];
                     }
                 }
 

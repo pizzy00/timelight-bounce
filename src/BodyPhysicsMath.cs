@@ -89,7 +89,8 @@ namespace TimeLightBounce
 
         public static int MapHairBank1Bone(int parentBone, int boneCount)
         {
-            if (parentBone == DefaultHeadBone || parentBone == DefaultNeckBone || parentBone == DefaultSpine2Bone)
+            // Strictly Head and Neck so long hair never collides with male pecs or GearSway backpacks on Spine2.
+            if (parentBone == DefaultHeadBone || parentBone == DefaultNeckBone)
                 return boneCount + parentBone;
             return -1;
         }
@@ -493,6 +494,32 @@ namespace TimeLightBounce
         public static int BakeMalePecWeights(Span<PackedVertexBone> verts, int boneCount, bool isMaleBody)
         {
             if (!isMaleBody || boneCount <= DefaultSpine2Bone || boneCount > MaxSupportedRigBones) return 0;
+
+            // Never touch female bodies even if they arrive under a generic/numeric cache filename:
+            // reject any mesh with chest-region bone 28/29 (L/R Boob) weights or pronounced female bust protrusion
+            // (measured: vanilla male maxChestZ = 0.78, vanilla female maxChestZ = 1.43).
+            float maxChestZ = 0f;
+            for (int i = 0; i < verts.Length; i++)
+            {
+                var p = verts[i].Position;
+                if (p.Y < 12.9f || p.Y > 15.0f || MathF.Abs(p.X - MidlineX) > 1.75f) continue;
+                if (p.Z > maxChestZ) maxChestZ = p.Z;
+                if (p.Z > 0.25f)
+                {
+                    uint b = verts[i].Bones;
+                    Vector4 w = verts[i].Weights;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (w[k] > 0.05f)
+                        {
+                            int idx = (int)((b >> (8 * k)) & 0xFFu);
+                            if (idx == DefaultLBoobBone || idx == DefaultRBoobBone)
+                                return 0;
+                        }
+                    }
+                }
+            }
+            if (maxChestZ >= 1.12f) return 0;
 
             int rigged = 0;
             Span<int> bs = stackalloc int[4];
@@ -921,7 +948,8 @@ namespace TimeLightBounce
             float sign = facesForward ? 1f : -1f;
             float pitch = Math.Clamp(sign * (-ly * rotShare / leverZ), -0.42f, 0.42f);
             float yaw   = Math.Clamp(sign * ( lx * rotShare / leverZ), -0.35f, 0.35f);
-            float roll  = Math.Clamp((isLeftSide ? 1f : -1f) * ly * 0.14f, -0.15f, 0.15f);
+            bool isCentered = MathF.Abs(tuning.MaxOutward - tuning.MaxInward) < 1e-4f;
+            float roll  = isCentered ? 0f : Math.Clamp((isLeftSide ? 1f : -1f) * ly * 0.14f, -0.15f, 0.15f);
 
             // Subtle volume-preserving squash & stretch
             float sq = Math.Clamp(-ly * tuning.SquashShare / MathF.Max(maxD, 0.05f), -0.055f, 0.055f);
