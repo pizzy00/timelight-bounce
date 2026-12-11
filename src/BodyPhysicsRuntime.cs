@@ -183,6 +183,7 @@ namespace TimeLightBounce
         public float AssMassScale = 1f;
         public float ChestArmorFactor = 1f;
         public float LegArmorFactor = 1f;
+        public bool WearingPants;
         public string RaceName = "";
     }
 
@@ -192,6 +193,8 @@ namespace TimeLightBounce
         public SoftBodySpringState RBoob;
         public SoftBodySpringState LGlute;
         public SoftBodySpringState RGlute;
+        public SoftBodySpringState MalePartBase;
+        public SoftBodySpringState MalePartTip;
         public double LastMotionSec = double.NaN;
         public long LastPosed = -1;
         public float PrevLThighY;
@@ -206,7 +209,7 @@ namespace TimeLightBounce
 
     internal static unsafe class BodyPhysicsRuntime
     {
-        public const string Version = "1.0.3";
+        public const string Version = "1.1.0";
         public static string ModFolder = "";
 
         // Per-build render-thread context for LEAF extended-rig isolation
@@ -222,6 +225,10 @@ namespace TimeLightBounce
         public static float BoobGain = 1.0f;
         public static float AssGain = 1.0f;
         public static float PecGain = 1.0f;
+        public static bool MalePartPhysics = false; // Opt-in ONLY (OFF by default for stream safety)
+        public static bool WetNoodleMode = false;   // Opt-in ONLY (OFF by default)
+        public static float MalePartGain = 1.0f;
+        public static float MalePartSize = 1.0f;
         public static float BoobSize = 1.0f;
         public static float AssSize = 1.0f;
         public static float GravityGain = 1.0f;
@@ -235,6 +242,8 @@ namespace TimeLightBounce
         public static long ClothRigged;
         public static long FallbackBoobsRigged;
         public static long GluteVerticesRigged;
+        public static long MalePartMeshesRigged;
+        public static long MalePartVertsRigged;
         public static long LeafExtRigsSeen;
         public static long LeafMeshSplits;
         public static long CharactersStepped;
@@ -312,6 +321,14 @@ namespace TimeLightBounce
                     AssGain = Math.Clamp(agv, 0f, 3.0f);
                 if (r.TryGetProperty("pec_gain", out var pg) && pg.TryGetSingle(out var pgv))
                     PecGain = Math.Clamp(pgv, 0f, 2.5f);
+                if (r.TryGetProperty("male_part_physics", out var mpp) && (mpp.ValueKind == JsonValueKind.True || mpp.ValueKind == JsonValueKind.False))
+                    MalePartPhysics = mpp.GetBoolean();
+                if (r.TryGetProperty("wet_noodle", out var wnm) && (wnm.ValueKind == JsonValueKind.True || wnm.ValueKind == JsonValueKind.False))
+                    WetNoodleMode = wnm.GetBoolean();
+                if (r.TryGetProperty("male_part_gain", out var mpg) && mpg.TryGetSingle(out var mpgv))
+                    MalePartGain = Math.Clamp(mpgv, 0f, 3.0f);
+                if (r.TryGetProperty("male_part_size", out var mps) && mps.TryGetSingle(out var mpsv))
+                    MalePartSize = Math.Clamp(mpsv, 0.60f, 2.20f);
                 if (r.TryGetProperty("boob_size", out var bs) && bs.TryGetSingle(out var bsv))
                     BoobSize = Math.Clamp(bsv, 0.55f, 2.40f);
                 if (r.TryGetProperty("ass_size", out var asz) && asz.TryGetSingle(out var aszv))
@@ -361,6 +378,10 @@ namespace TimeLightBounce
                         boob_gain = MathF.Round(BoobGain, 3),
                         ass_gain = MathF.Round(AssGain, 3),
                         pec_gain = MathF.Round(PecGain, 3),
+                        male_part_physics = MalePartPhysics,
+                        wet_noodle = WetNoodleMode,
+                        male_part_gain = MathF.Round(MalePartGain, 3),
+                        male_part_size = MathF.Round(MalePartSize, 3),
                         boob_size = MathF.Round(BoobSize, 3),
                         ass_size = MathF.Round(AssSize, 3),
                         gravity_gain = MathF.Round(GravityGain, 3),
@@ -377,6 +398,10 @@ namespace TimeLightBounce
                         boob_gain = MathF.Round(BoobGain, 3),
                         ass_gain = MathF.Round(AssGain, 3),
                         pec_gain = MathF.Round(PecGain, 3),
+                        male_part_physics = MalePartPhysics,
+                        wet_noodle = WetNoodleMode,
+                        male_part_gain = MathF.Round(MalePartGain, 3),
+                        male_part_size = MathF.Round(MalePartSize, 3),
                         boob_size = MathF.Round(BoobSize, 3),
                         ass_size = MathF.Round(AssSize, 3),
                         gravity_gain = MathF.Round(GravityGain, 3),
@@ -535,6 +560,12 @@ namespace TimeLightBounce
                 if ((uint)rigMap.RThigh < (uint)bc) bones[bc + rigMap.RThigh] = bones[rigMap.RThigh];
                 if ((uint)rigMap.Spine < (uint)bc)  bones[bc + rigMap.Spine]  = bones[rigMap.Spine];
             }
+            // Always bind virtual male anatomy slots (bc + 23 / bc + 24) to Pelvis rest pose when disabled/paused/portrait
+            if (!rigMap.HasBoobs && (uint)rigMap.Pelvis < (uint)bc)
+            {
+                if (BodyPhysicsMath.RawSlotMalePartBase < bc) bones[bc + BodyPhysicsMath.RawSlotMalePartBase] = bones[rigMap.Pelvis];
+                if (BodyPhysicsMath.RawSlotMalePartTip < bc)  bones[bc + BodyPhysicsMath.RawSlotMalePartTip]  = bones[rigMap.Pelvis];
+            }
         }
 
         // Harmony Postfix on CharacterContent.PrepareMesh:
@@ -572,6 +603,7 @@ namespace TimeLightBounce
                 bool isFemaleHint = kind == BodyMeshKind.OrganicFemaleBody;
                 int totalGluteVerts = 0;
                 int totalFallbackBoobVerts = 0;
+                int totalMalePartVerts = 0;
 
                 for (int pi = 0; pi < parts.Length; pi++)
                 {
@@ -598,8 +630,11 @@ namespace TimeLightBounce
                         fb = BodyPhysicsMath.BakeMalePecWeights(buf, bc, isMaleBody: true);
 
                     int gl = allowBank1 ? BodyPhysicsMath.BakeGluteWeights(buf, bc, isWornCloth) : 0;
+                    int malePartCnt = (allowBank1 && kind == BodyMeshKind.OrganicMaleBody)
+                        ? BodyPhysicsMath.BakeMalePartWeights(buf, bc, isMaleBody: true)
+                        : 0;
 
-                    if (fb > 0 || gl > 0)
+                    if (fb > 0 || gl > 0 || malePartCnt > 0)
                     {
                         for (int vi = 0; vi < src.Length; vi++)
                         {
@@ -608,6 +643,7 @@ namespace TimeLightBounce
                         }
                         totalFallbackBoobVerts += fb;
                         totalGluteVerts += gl;
+                        totalMalePartVerts += malePartCnt;
                     }
                 }
 
@@ -619,6 +655,11 @@ namespace TimeLightBounce
                 }
                 if (totalFallbackBoobVerts > 0)
                     System.Threading.Interlocked.Increment(ref FallbackBoobsRigged);
+                if (totalMalePartVerts > 0)
+                {
+                    System.Threading.Interlocked.Add(ref MalePartVertsRigged, totalMalePartVerts);
+                    System.Threading.Interlocked.Increment(ref MalePartMeshesRigged);
+                }
             }
             catch (Exception e)
             {
@@ -802,12 +843,17 @@ namespace TimeLightBounce
                         bones[bc + rigMap.Spine2] = dLP * bones[rigMap.Spine2];
                     }
 
-                    // 2b. Glute / Ass physics on bc + Pelvis / bc + LThigh / bc + RThigh / bc + Spine (females & males)
-                    if (profile.HasOrganicGlutes && rigMap.HasGluteBones && (AssGain > 0.001f || MathF.Abs(AssSize - 1f) > 0.005f))
+                    // Compute stride kicks once per frame whenever glutes or opt-in male anatomy physics are active
+                    bool runGlutes = profile.HasOrganicGlutes && rigMap.HasGluteBones && (AssGain > 0.001f || MathF.Abs(AssSize - 1f) > 0.005f);
+                    bool runMalePart = (MalePartPhysics || WetNoodleMode) && !profile.HasFemaleBoobs && !profile.IsHiver
+                        && rigMap.Pelvis >= 0 && BodyPhysicsMath.RawSlotMalePartTip < bc
+                        && (MalePartGain > 0.001f || MathF.Abs(MalePartSize - 1f) > 0.005f);
+
+                    float lKick = 0f, rKick = 0f;
+                    Matrix4x4 pelvisW = default;
+                    if ((runGlutes || runMalePart) && rigMap.Pelvis >= 0 && rigMap.LThigh >= 0 && rigMap.RThigh >= 0)
                     {
-                        float effAssGain = AssGain * legArmor;
-                        float effAssMass = profile.AssMassScale * AssSize;
-                        Matrix4x4 pelvisW = bones[rigMap.Pelvis] * world;
+                        pelvisW = bones[rigMap.Pelvis] * world;
                         Matrix4x4 lThighW = bones[rigMap.LThigh] * world;
                         Matrix4x4 rThighW = bones[rigMap.RThigh] * world;
 
@@ -815,7 +861,6 @@ namespace TimeLightBounce
                         Vector3 rKneeBind = new(-1.03f, 7.2f, -0.22f);
                         float lThighY = Vector3.Transform(lKneeBind, lThighW).Y - pelvisW.Translation.Y;
                         float rThighY = Vector3.Transform(rKneeBind, rThighW).Y - pelvisW.Translation.Y;
-                        float lKick = 0f, rKick = 0f;
                         if (pState.HasPrevThigh && dt > 1e-4f && !snap)
                         {
                             lKick = Math.Clamp((lThighY - pState.PrevLThighY) / dt * 0.012f, -0.09f, 0.09f);
@@ -824,6 +869,17 @@ namespace TimeLightBounce
                         pState.PrevLThighY = lThighY;
                         pState.PrevRThighY = rThighY;
                         pState.HasPrevThigh = true;
+                    }
+                    else if (runMalePart)
+                    {
+                        pelvisW = bones[rigMap.Pelvis] * world;
+                    }
+
+                    // 2b. Glute / Ass physics on bc + Pelvis / bc + LThigh / bc + RThigh / bc + Spine (females & males)
+                    if (runGlutes)
+                    {
+                        float effAssGain = AssGain * legArmor;
+                        float effAssMass = profile.AssMassScale * AssSize;
 
                         Matrix4x4 dLG = effAssGain > 0.001f
                             ? BodyPhysicsMath.StepSoftBody(
@@ -857,6 +913,52 @@ namespace TimeLightBounce
                         bones[bc + rigMap.LThigh] = dLG * bones[rigMap.LThigh];
                         bones[bc + rigMap.RThigh] = dRG * bones[rigMap.RThigh];
                         if (rigMap.Spine >= 0 && rigMap.Spine < bc) bones[bc + rigMap.Spine] = dCenter * bones[rigMap.Spine];
+                    }
+
+                    // 2c. Opt-in Male Anatomy Physics + Wet Noodle Mode (2-link pendulum on bc + 23 / bc + 24; OFF by default)
+                    if (runMalePart)
+                    {
+                        float pantsFactor = (ArmorDampingOn && profile.WearingPants)
+                            ? (legArmor <= 0.45f ? 0f : legArmor * 0.25f)
+                            : 1.0f;
+                        float noodleMul = WetNoodleMode ? 1.45f : 1.0f;
+                        float effMaleGain = MalePartGain * pantsFactor * (WetNoodleMode && !MalePartPhysics ? 1.0f : 1.0f);
+
+                        float avgKick = (lKick + rKick) * 0.5f;
+                        float sideSlap = (lKick - rKick) * 1.15f * noodleMul;
+                        Vector3 impulseBase = new(sideSlap, avgKick * 0.85f, MathF.Abs(avgKick) * 0.45f * noodleMul);
+
+                        ref readonly var tBase = ref (WetNoodleMode ? ref BodyPhysicsMath.MalePartWetNoodleBaseTuning : ref BodyPhysicsMath.MalePartNormalTuning);
+                        ref readonly var tTip = ref (WetNoodleMode ? ref BodyPhysicsMath.MalePartWetNoodleTipTuning : ref BodyPhysicsMath.MalePartNormalTuning);
+
+                        Matrix4x4 dBase = effMaleGain > 0.001f
+                            ? BodyPhysicsMath.StepSoftBody(
+                                ref pState.MalePartBase, in pelvisW,
+                                BodyPhysicsMath.MalePartPivot, BodyPhysicsMath.MalePartBaseLever,
+                                isLeftSide: true, facesForward: true,
+                                dt, in tBase, effMaleGain, MalePartSize, GravityGain, impulseBase, snap)
+                            : Matrix4x4.Identity;
+
+                        Vector3 whip = pState.MalePartBase.LastLocalDisp * (WetNoodleMode ? 0.55f : 0.20f);
+                        Vector3 impulseTip = impulseBase * 1.35f + new Vector3(whip.X + sideSlap * 0.65f, whip.Y * 0.5f, whip.Z * 0.4f);
+
+                        Matrix4x4 dTip = effMaleGain > 0.001f
+                            ? BodyPhysicsMath.StepSoftBody(
+                                ref pState.MalePartTip, in pelvisW,
+                                BodyPhysicsMath.MalePartPivot, BodyPhysicsMath.MalePartTipLever,
+                                isLeftSide: true, facesForward: true,
+                                dt, in tTip, effMaleGain, MalePartSize, GravityGain, impulseTip, snap)
+                            : Matrix4x4.Identity;
+
+                        if (MathF.Abs(MalePartSize - 1f) > 0.005f)
+                        {
+                            Matrix4x4 szM = BodyPhysicsMath.BuildMalePartSizeMatrix(BodyPhysicsMath.MalePartPivot, MalePartSize);
+                            dBase = szM * dBase;
+                            dTip = szM * dTip;
+                        }
+
+                        bones[bc + BodyPhysicsMath.RawSlotMalePartBase] = dBase * bones[rigMap.Pelvis];
+                        bones[bc + BodyPhysicsMath.RawSlotMalePartTip] = dTip * bones[rigMap.Pelvis];
                     }
                 }
 
@@ -928,6 +1030,7 @@ namespace TimeLightBounce
                 // Estimate chest & leg armor stiffness from equipped parts
                 float chestMin = 1f;
                 float legMin = 1f;
+                bool wearingPants = false;
                 if (a.Parts != null)
                 {
                     for (int i = 0; i < a.Parts.Count; i++)
@@ -941,11 +1044,14 @@ namespace TimeLightBounce
                         }
                         string lbl = (ap.Label ?? "") + " " + (ap.Material?.Description ?? "");
                         chestMin = MathF.Min(chestMin, BodyPhysicsMath.EstimatePartStiffness(lbl, isMetal, forChest: true));
-                        legMin = MathF.Min(legMin, BodyPhysicsMath.EstimatePartStiffness(lbl, isMetal, forChest: false));
+                        float lStiff = BodyPhysicsMath.EstimatePartStiffness(lbl, isMetal, forChest: false);
+                        if (lStiff < 0.99f) wearingPants = true;
+                        legMin = MathF.Min(legMin, lStiff);
                     }
                 }
                 p.ChestArmorFactor = chestMin;
                 p.LegArmorFactor = legMin;
+                p.WearingPants = wearingPants;
                 return p;
             });
         }
@@ -967,6 +1073,10 @@ namespace TimeLightBounce
                 boob_gain = MathF.Round(BoobGain, 3),
                 ass_gain = MathF.Round(AssGain, 3),
                 pec_gain = MathF.Round(PecGain, 3),
+                male_part_physics = MalePartPhysics,
+                wet_noodle = WetNoodleMode,
+                male_part_gain = MathF.Round(MalePartGain, 3),
+                male_part_size = MathF.Round(MalePartSize, 3),
                 boob_size = MathF.Round(BoobSize, 3),
                 ass_size = MathF.Round(AssSize, 3),
                 gravity_gain = MathF.Round(GravityGain, 3),
@@ -981,6 +1091,8 @@ namespace TimeLightBounce
                 cloth_rigged = ClothRigged,
                 fallback_boobs_rigged = FallbackBoobsRigged,
                 glute_verts_rigged = GluteVerticesRigged,
+                male_part_meshes_rigged = MalePartMeshesRigged,
+                male_part_verts_rigged = MalePartVertsRigged,
                 leaf_detected = LeafCompat.Detected,
                 leaf_chest_active = LeafCompat.IsLeafChestActive(),
                 leaf_glutes_active = LeafCompat.IsLeafGlutesActive(),
@@ -1014,6 +1126,7 @@ namespace TimeLightBounce
                         r_boob = new[] { MathF.Round(st.RBoob.LastLocalDisp.X, 4), MathF.Round(st.RBoob.LastLocalDisp.Y, 4), MathF.Round(st.RBoob.LastLocalDisp.Z, 4) },
                         l_glute = new[] { MathF.Round(st.LGlute.LastLocalDisp.X, 4), MathF.Round(st.LGlute.LastLocalDisp.Y, 4), MathF.Round(st.LGlute.LastLocalDisp.Z, 4) },
                         r_glute = new[] { MathF.Round(st.RGlute.LastLocalDisp.X, 4), MathF.Round(st.RGlute.LastLocalDisp.Y, 4), MathF.Round(st.RGlute.LastLocalDisp.Z, 4) },
+                        male_part_tip = new[] { MathF.Round(st.MalePartTip.LastLocalDisp.X, 4), MathF.Round(st.MalePartTip.LastLocalDisp.Y, 4), MathF.Round(st.MalePartTip.LastLocalDisp.Z, 4) },
                     });
                 }
             }

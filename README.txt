@@ -1,10 +1,13 @@
-TimeLight Bounce 1.0.3
-======================
+TimeLight Bounce 1.1.0 [MeitouClient Only]
+==========================================
 
-Real-time 120 Hz soft-body breast, glute, and subtle male chest pec
-physics for Kenshi on MeitouClient (0.24.x, 0.25.x, 0.26.x, and 0.27.x).
+Real-time 120 Hz soft-body breast, glute, subtle male chest pec, and
+opt-in male anatomy physics (OFF by default; works with third-party
+anatomical male body mods) for Kenshi on MeitouClient (0.24.x - 0.27.x).
 
-Does NOT work on stock Kenshi or RE_Kenshi.
+Does NOT work on stock Kenshi or RE_Kenshi. Active beta/WIP built with
+AI-assisted tooling (open-source GPL-3.0). Report bugs on the official
+MeitouClient Modding Discord: https://discord.gg/uz6HxCxSWx
 
 Install
 -------
@@ -19,7 +22,9 @@ Configuration
                 bounce boob <0..3> | ass <0..3> | pec <0..2.5>
                 bounce boobsize <0.55..2.4> | asssize <0.55..2.4> | gravity <0..2.5>
                 bounce stiffness <10..40> | damping <0.14..0.9>
-                bounce armor <on|off> | ragdoll <on|off> | hivers <on|off> | save | inspect
+                bounce armor <on|off> | ragdoll <on|off> | hivers <on|off>
+                bounce malepart <on|off> | wetnoodle <on|off> | malepartgain <0..3> | malepartsize <0.6..2.2>
+                bounce save | inspect
 - File config:  Copy bounce_config.example.json to bounce_config.json and edit any value.
 - Hard disable: Place an empty file named "off" inside the TimeLightBounce folder.
 

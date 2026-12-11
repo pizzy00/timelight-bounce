@@ -1,16 +1,19 @@
-# TimeLight Bounce
+# TimeLight Bounce [MeitouClient Only]
 
 ![TimeLight Bounce](docs/timelight_bounce_hero.jpg)
 
-Real-time 120 Hz soft-body breast, glute, and subtle male chest pec physics for Kenshi on [MeitouClient](https://github.com/VlcekM/MeitouClient).
+Real-time 120 Hz soft-body breast, glute, subtle male chest pec, and opt-in male anatomy physics for Kenshi on [MeitouClient](https://github.com/VlcekM/MeitouClient).
 
-**Requires MeitouClient 0.24.x, 0.25.x, 0.26.x, or 0.27.x.** It does not work on stock Kenshi or RE_Kenshi.
+**MeitouClient Only (Requires MeitouClient 0.24.x, 0.25.x, 0.26.x, or 0.27.x).** It does not work on stock Kenshi or RE_Kenshi.
+
+> **Beta / Work in Progress & AI Disclosure:** This mod is an active work in progress (beta) and there may be bugs. It was built with AI-assisted coding and tooling with full open-source GPL-3.0 code on GitHub. Report bugs and issues on the official [MeitouClient Modding Discord](https://discord.gg/uz6HxCxSWx).
 
 ## Features
 
 - **Female breast physics (all organic female models + synced tops):** Drives Kenshi's native `L Boob` (bone 28) and `R Boob` (bone 29) on `female_skeleton.skeleton`, plus automatic fallback radial weighting for any custom or modded female body mesh missing bone 28/29 weights. Female tops and cloth shirts move in sync without clipping.
 - **Glute / ass physics (organic females and males + synced clothing):** Automatically rigs smooth glute weights into MeitouClient's native `SwayPalette` Bank 1 using exact-modulo bone slots (`bc + parentBone`), driving independent left/right stride-coupled glute springs on organic female and male bodies plus soft worn pants, shorts, skirts, and coats.
 - **Subtle male chest pec physics:** Adds firm, restrained muscular chest recoil on male organic bodies during sprinting, fighting, and landing (automatically skipped when wearing a skinned backpack so GearSway stays clean).
+- **Opt-in male anatomy physics + Wet Noodle mode (OFF by default):** Zero explicit assets are shipped in TimeLight Bounce; vanilla underwear-clad male bodies remain completely untouched. If you use a third-party anatomical/nude male body mod, you can opt in to 2-link pendulum physics (`MalePartPhysics` + `WetNoodleMode`, with independent `MalePartGain` and `MalePartSize` sliders and automatic pants/armor damping) via **Settings > Mods > TimeLight Bounce** or DevConsole.
 - **Body-slider mass scaling & optional volume scale:** Reads each character's vanilla body-shape sliders so fuller frames naturally carry deeper, slower momentum, plus independent `BoobSize` and `AssSize` volume sliders (`0.55` to `2.40`).
 - **Armor stiffness damping:** Rigid heavy plate (Samurai Armour, Unholy Chest Plate, Legplates) naturally damps motion compared to leather, cloth, or bare skin. Metal Skeletons/robots, helmets, weapons, backpacks, and icons are strictly excluded.
 - **LEAF compatible:** Automatically detects LEAF extended rigs (`31..255` bones), isolates non-LEAF body/clothing mesh cache keys so Bounce's 30-bone Bank 1 slots never collide with LEAF's cloth, hair, cape, or tassel bones, keeps LEAF's `ClothChar` palette length exact (zero refused frames), skips all LEAF-generated meshes, and cleanly yields female breast or glute springs whenever LEAF's own Chest or Glute controllers are turned on.
@@ -36,12 +39,13 @@ Real-time 120 Hz soft-body breast, glute, and subtle male chest pec physics for 
   - `bounce boobsize <0.55..2.4>` / `bounce asssize <0.55..2.4>`
   - `bounce gravity <0..2.5>` / `bounce stiffness <10..40>` / `bounce damping <0.14..0.9>`
   - `bounce armor <on|off>` / `bounce ragdoll <on|off>` / `bounce hivers <on|off>`
+  - `bounce malepart <on|off>` / `bounce wetnoodle <on|off>` / `bounce malepartgain <0..3>` / `bounce malepartsize <0.6..2.2>`
   - `bounce save` / `bounce inspect`
 - **Emergency Off Switch:** Create an empty file named `off` inside the `TimeLightBounce` mod folder to disable all patches before launch.
 
 ## Install
 
-1. Download `TimeLightBounce-1.0.3.zip` from the [Releases](https://github.com/pizzy00/timelight-bounce/releases) page.
+1. Download `TimeLightBounce-1.1.0.zip` from the [Releases](https://github.com/pizzy00/timelight-bounce/releases) page.
 2. Extract the `TimeLightBounce` folder into your Kenshi `mods` directory so `mods/TimeLightBounce/meitou.json` exists.
 3. Enable **TimeLight Bounce** in the MeitouClient launcher.
 
@@ -57,4 +61,4 @@ Note: The compiled DLL is named `Meitou.Tests.dll` on purpose so MeitouClient gr
 
 ## About
 
-Built by the Kenshi Live Show team (@BeepIsTooStrong). Feedback, bug reports, and tuning requests are welcome on GitHub Issues or Nexus Mods.
+Built by the Kenshi Live Show team (@BeepIsTooStrong). Feedback, feature requests, and bug reports are welcome on the official [MeitouClient Modding Discord](https://discord.gg/uz6HxCxSWx) or GitHub Issues.

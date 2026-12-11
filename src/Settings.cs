@@ -47,6 +47,18 @@ namespace TimeLightBounce
 
         [Setting("Include Hivers (newly loaded meshes)", Hint = "Allow glute rigging on Hiver bodies (off by default; applies on mesh load)")]
         public bool IncludeHivers { get; set; } = false;
+
+        [Setting("Male anatomy physics (opt-in)", Hint = "Enable soft-body physics for protruding front pelvis geometry on third-party anatomical male body mods (OFF by default)")]
+        public bool MalePartPhysics { get; set; } = false;
+
+        [Setting("Wet noodle mode (opt-in)", Hint = "Loose 2-link pendulum whip physics for third-party anatomical male body mods during running and turns (OFF by default)")]
+        public bool WetNoodleMode { get; set; } = false;
+
+        [Setting("Male anatomy physics gain", Hint = "Motion intensity multiplier for opt-in male anatomy physics (0 = off, 1 = default)", Min = 0.0, Max = 3.0, Step = 0.05)]
+        public float MalePartGain { get; set; } = 1.0f;
+
+        [Setting("Male anatomy size scale", Hint = "Optional scale multiplier for opt-in male anatomy meshes (1.0 = third-party mesh default)", Min = 0.60, Max = 2.20, Step = 0.05)]
+        public float MalePartSize { get; set; } = 1.0f;
     }
 
     internal static class BounceOptions
@@ -132,6 +144,18 @@ namespace TimeLightBounce
                 case nameof(BounceModSettings.IncludeHivers):
                     BodyPhysicsRuntime.IncludeHivers = _settings.IncludeHivers;
                     break;
+                case nameof(BounceModSettings.MalePartPhysics):
+                    BodyPhysicsRuntime.MalePartPhysics = _settings.MalePartPhysics;
+                    break;
+                case nameof(BounceModSettings.WetNoodleMode):
+                    BodyPhysicsRuntime.WetNoodleMode = _settings.WetNoodleMode;
+                    break;
+                case nameof(BounceModSettings.MalePartGain):
+                    BodyPhysicsRuntime.MalePartGain = Math.Clamp(_settings.MalePartGain, 0f, 3.0f);
+                    break;
+                case nameof(BounceModSettings.MalePartSize):
+                    BodyPhysicsRuntime.MalePartSize = Math.Clamp(_settings.MalePartSize, 0.60f, 2.20f);
+                    break;
             }
 
             BodyPhysicsRuntime.SaveConfig();
@@ -156,6 +180,10 @@ namespace TimeLightBounce
                 _settings.ArmorDamping = BodyPhysicsRuntime.ArmorDampingOn;
                 _settings.RagdollPhysics = BodyPhysicsRuntime.RagdollPhysicsOn;
                 _settings.IncludeHivers = BodyPhysicsRuntime.IncludeHivers;
+                _settings.MalePartPhysics = BodyPhysicsRuntime.MalePartPhysics;
+                _settings.WetNoodleMode = BodyPhysicsRuntime.WetNoodleMode;
+                _settings.MalePartGain = BodyPhysicsRuntime.MalePartGain;
+                _settings.MalePartSize = BodyPhysicsRuntime.MalePartSize;
             }
             finally
             {

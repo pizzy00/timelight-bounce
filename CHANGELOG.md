@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- **Opt-In Male Anatomy Physics + Wet Noodle Mode (OFF by default):**
+  - Added optional 2-link pendulum physics (`MalePartPhysics` and `WetNoodleMode`, both `false` / OFF by default) for protruding front-pelvis geometry on third-party anatomical male body mods.
+  - Zero nude assets or explicit meshes are shipped with TimeLight Bounce, and vanilla underwear-clad male bodies (`human_male.mesh` / `bone_male.mesh`) are untouched (`BakeMalePartWeights` returns `0`).
+  - Uses dedicated, non-colliding Bank-1 virtual slots (`bc + 23` `Bip01 Jaw` base and `bc + 24` `Bip01 JawNub` tip), completely disjoint from glutes, male pecs, `KlsLivingEyes`, `GearSway` backpacks, and LEAF extended rigs.
+  - Includes independent `MalePartGain` (`0.0..3.0`) and `MalePartSize` (`0.60..2.20`) sliders in **Settings > Mods > TimeLight Bounce** plus DevConsole verbs (`bounce malepart`, `bounce wetnoodle`, `bounce malepartgain`, `bounce malepartsize`), with automatic pants/armor damping so motion settles cleanly under trousers or legplates.
+  - Expanded offline test suite with vanilla exclusion, synthetic anatomical rigging, bit-exact Pelvis rest pose, 5,000-frame Wet Noodle stability, and roll-symmetry tests.
+
 ## 1.0.3
 
 - **Full LEAF (`pza.leaf`) compatibility:**

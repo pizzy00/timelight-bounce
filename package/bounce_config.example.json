@@ -9,5 +9,9 @@
   "gravity_gain": 1.0,
   "armor_damping": true,
   "include_hivers": false,
-  "ragdoll_physics": true
+  "ragdoll_physics": true,
+  "male_part_physics": false,
+  "wet_noodle": false,
+  "male_part_gain": 1.0,
+  "male_part_size": 1.0
 }

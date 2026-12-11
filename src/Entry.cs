@@ -1,4 +1,4 @@
-// TimeLight Bounce 1.0.3: standalone MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x code mod entry point.
+// TimeLight Bounce 1.1.0: standalone MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x code mod entry point.
 // Copyright (C) 2026 TimeLight contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //

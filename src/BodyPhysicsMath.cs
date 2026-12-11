@@ -1,5 +1,5 @@
-﻿// TimeLight Bounce 1.0.3: Pure zero-dependency soft-body physics math, mesh classification,
-// glute virtual-bank weight baking, fallback breast weight baking, and armor stiffness estimation.
+﻿// TimeLight Bounce 1.1.0: Pure zero-dependency soft-body physics math, mesh classification,
+// glute virtual-bank weight baking, fallback breast weight baking, opt-in male anatomy baking, and armor stiffness estimation.
 // Designed for 100% deterministic offline unit testing against real Kenshi Ogre meshes.
 using System;
 using System.Numerics;
@@ -61,6 +61,8 @@ namespace TimeLightBounce
         public const int DefaultSpineBone = 12;
         public const int DefaultSpine1Bone = 13;
         public const int DefaultSpine2Bone = 14;
+        public const int RawSlotMalePartBase = 23; // Bip01 Jaw (male pelvis virtual base, unused by body meshes; disjoint from eyes [6,11,19,22,27])
+        public const int RawSlotMalePartTip = 24;  // Bip01 JawNub (male pelvis virtual tip; 2-link pendulum whip for Wet Noodle mode)
         public const int DefaultLBoobBone = 28;
         public const int DefaultRBoobBone = 29;
 
@@ -89,6 +91,27 @@ namespace TimeLightBounce
             Omega: 32.0f, Zeta: 0.54f, Gain: 0.38f, GravitySag: 0.008f,
             MaxUp: 0.055f, MaxDown: 0.068f, MaxOutward: 0.045f, MaxInward: 0.022f,
             MaxProtrude: 0.055f, MaxCompress: 0.025f, RotShare: 0.35f, SquashShare: 0.012f);
+
+        // Opt-in Male Anatomy physics (third-party anatomical male body meshes; OFF by default):
+        // Centered lateral bounds (MaxOutward == MaxInward) keep roll symmetric during vertical hops while allowing full lateral swing.
+        public static readonly SoftBodyTuning MalePartNormalTuning = new(
+            Omega: 15.5f, Zeta: 0.30f, Gain: 1.05f, GravitySag: 0.085f,
+            MaxUp: 0.24f, MaxDown: 0.28f, MaxOutward: 0.28f, MaxInward: 0.28f,
+            MaxProtrude: 0.22f, MaxCompress: 0.14f, RotShare: 0.72f, SquashShare: 0.015f);
+
+        public static readonly SoftBodyTuning MalePartWetNoodleBaseTuning = new(
+            Omega: 9.5f, Zeta: 0.16f, Gain: 1.85f, GravitySag: 0.16f,
+            MaxUp: 0.52f, MaxDown: 0.48f, MaxOutward: 0.65f, MaxInward: 0.65f,
+            MaxProtrude: 0.46f, MaxCompress: 0.22f, RotShare: 0.82f, SquashShare: 0.030f);
+
+        public static readonly SoftBodyTuning MalePartWetNoodleTipTuning = new(
+            Omega: 7.2f, Zeta: 0.13f, Gain: 2.15f, GravitySag: 0.20f,
+            MaxUp: 0.68f, MaxDown: 0.60f, MaxOutward: 0.85f, MaxInward: 0.85f,
+            MaxProtrude: 0.58f, MaxCompress: 0.24f, RotShare: 0.84f, SquashShare: 0.040f);
+
+        public static readonly Vector3 MalePartPivot = new(MidlineX, 8.72f, 0.56f);
+        public static readonly Vector3 MalePartBaseLever = new(0.0f, -0.35f, 0.52f);
+        public static readonly Vector3 MalePartTipLever = new(0.0f, -0.78f, 0.96f);
 
         // Measured bind pivots & levers (Kenshi units: 10 units = 1 meter)
         public static readonly Vector3 LBoobPivot = new(0.91f, 13.97f, 0.50f);
@@ -624,6 +647,106 @@ namespace TimeLightBounce
             }
 
             return rigged;
+        }
+
+        /// <summary>
+        /// Detect protruding front-pelvis geometry on third-party anatomical male body meshes and bake
+        /// 2-link pendulum weights onto Bank 1 slots (bc + 23 base, bc + 24 tip), parented smoothly to Pelvis [1].
+        /// Returns 0 on vanilla underwear-clad male bodies (measured maxFrontZ = 0.651) and rejects female meshes.
+        /// </summary>
+        public static int BakeMalePartWeights(Span<PackedVertexBone> verts, int boneCount, bool isMaleBody)
+        {
+            if (!isMaleBody || boneCount <= RawSlotMalePartTip || boneCount > MaxSupportedRigBones) return 0;
+
+            // Reject female bodies even under generic/numeric cache filenames
+            float maxChestZ = 0f;
+            for (int i = 0; i < verts.Length; i++)
+            {
+                var p = verts[i].Position;
+                if (p.Y < 12.9f || p.Y > 15.0f || MathF.Abs(p.X - MidlineX) > 1.75f) continue;
+                if (p.Z > maxChestZ) maxChestZ = p.Z;
+                if (p.Z > 0.25f)
+                {
+                    uint b = verts[i].Bones;
+                    Vector4 w = verts[i].Weights;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (w[k] > 0.05f)
+                        {
+                            int idx = (int)((b >> (8 * k)) & 0xFFu);
+                            if (idx == DefaultLBoobBone || idx == DefaultRBoobBone)
+                                return 0;
+                        }
+                    }
+                }
+            }
+            if (maxChestZ >= 1.12f) return 0;
+
+            // Inspect front pelvis vertices for anatomical protrusion beyond vanilla male shorts (maxFrontZ = 0.651)
+            float maxFrontZ = 0f;
+            int protruding = 0;
+            for (int i = 0; i < verts.Length; i++)
+            {
+                ref readonly var v = ref verts[i];
+                var p = v.Position;
+                if (p.Y < 6.0f || p.Y > 9.8f || MathF.Abs(p.X - MidlineX) > 0.68f || p.Z <= 0.20f) continue;
+                if (PelvisThighWeight(v.Bones, v.Weights, boneCount) < 0.60f) continue;
+                if (p.Z > maxFrontZ) maxFrontZ = p.Z;
+                if (p.Z > 0.76f) protruding++;
+            }
+            if (maxFrontZ < 0.84f || protruding < 12) return 0;
+
+            float zSpan = MathF.Max(maxFrontZ - 0.62f, 0.35f);
+            int slotBase = boneCount + RawSlotMalePartBase;
+            int slotTip = boneCount + RawSlotMalePartTip;
+            int rigged = 0;
+
+            for (int i = 0; i < verts.Length; i++)
+            {
+                ref var v = ref verts[i];
+                var p = v.Position;
+                if (p.Y < 5.8f || p.Y > 9.75f) continue;
+                float ax = MathF.Abs(p.X - MidlineX);
+                if (ax > 0.68f || p.Z <= 0.62f || v.Normal.Z < -0.35f) continue;
+                if (PelvisThighWeight(v.Bones, v.Weights, boneCount) < 0.60f) continue;
+
+                float t = Math.Clamp((p.Z - 0.62f) / zSpan, 0f, 1f);
+                if (p.Y < 8.4f)
+                    t = Math.Clamp(t + Math.Clamp((8.4f - p.Y) * 0.14f, 0f, 0.28f), 0f, 1f);
+
+                float g = 0.96f * Smoothstep(0.05f, 0.45f, t) * (1f - Smoothstep(0.42f, 0.68f, ax));
+                if (g < 0.02f) continue;
+
+                float tipShare = Smoothstep(0.28f, 0.88f, t);
+                float wTip = g * tipShare;
+                float wBase = g * (1f - tipShare);
+                float wRoot = 1f - g;
+                float sum = wRoot + wBase + wTip;
+                if (sum <= 1e-5f) continue;
+                float inv = 1f / sum;
+
+                v.Bones = (uint)DefaultPelvisBone | ((uint)slotBase << 8) | ((uint)slotTip << 16);
+                v.Weights = new Vector4(wRoot * inv, wBase * inv, wTip * inv, 0f);
+                rigged++;
+            }
+
+            return rigged;
+        }
+
+        /// <summary>
+        /// Build an optional anatomical size scale matrix around MalePartPivot (1.0 = identity).
+        /// </summary>
+        public static Matrix4x4 BuildMalePartSizeMatrix(Vector3 bindPivot, float sizeScale)
+        {
+            float grow = Math.Clamp(sizeScale, 0.60f, 2.20f) - 1f;
+            if (MathF.Abs(grow) < 1e-4f) return Matrix4x4.Identity;
+            float sxy = 1f + grow * 0.42f;
+            float sz = 1f + grow * 0.90f;
+            float dz = grow * 0.12f;
+            float dy = -MathF.Max(0f, grow) * 0.08f;
+            return Matrix4x4.CreateTranslation(-bindPivot)
+                 * Matrix4x4.CreateScale(sxy, sxy, sz)
+                 * Matrix4x4.CreateTranslation(bindPivot + new Vector3(0f, dy, dz));
         }
 
         /// <summary>

@@ -14,8 +14,8 @@ namespace TimeLightBounce
         static readonly ConditionalWeakTable<DevConsole, object> Seen = new();
         static readonly object Registered = new();
 
-        const string Usage = "status | on | off | preset <subtle|realistic|lively|anime> | boob <gain> | ass <gain> | pec <gain> | boobsize <0.55..2.4> | asssize <0.55..2.4> | gravity <gain> | stiffness <val> | damping <val> | armor <on|off> | hivers <on|off> | ragdoll <on|off> | save | inspect";
-        const string Desc = "TimeLight Bounce 1.0.3: Real-time 120 Hz soft-body breast physics (females), glute physics (females & males + synced cloth), and subtle male pec physics.";
+        const string Usage = "status | on | off | preset <subtle|realistic|lively|anime> | boob <gain> | ass <gain> | pec <gain> | boobsize <0.55..2.4> | asssize <0.55..2.4> | gravity <gain> | stiffness <val> | damping <val> | armor <on|off> | hivers <on|off> | ragdoll <on|off> | malepart <on|off> | wetnoodle <on|off> | malepartgain <0..3> | malepartsize <0.6..2.2> | save | inspect";
+        const string Desc = "TimeLight Bounce 1.1.0: Real-time 120 Hz soft-body breast physics (females), glute physics (females & males + synced cloth), subtle male pec physics, and opt-in male anatomy / wet noodle physics.";
 
         public static void ExecutePrefix(DevConsole __instance)
         {
@@ -131,6 +131,26 @@ namespace TimeLightBounce
                     case "ragdoll":
                         if (args.Count > 1) BodyPhysicsRuntime.RagdollPhysicsOn = IsOn(args[1]);
                         res = (true, "bounce ragdoll_physics=" + BodyPhysicsRuntime.RagdollPhysicsOn);
+                        break;
+                    case "malepart":
+                    case "anatomy":
+                        if (args.Count > 1) BodyPhysicsRuntime.MalePartPhysics = IsOn(args[1]);
+                        res = (true, "bounce male_part_physics=" + BodyPhysicsRuntime.MalePartPhysics);
+                        break;
+                    case "wetnoodle":
+                    case "noodle":
+                        if (args.Count > 1) BodyPhysicsRuntime.WetNoodleMode = IsOn(args[1]);
+                        res = (true, "bounce wet_noodle=" + BodyPhysicsRuntime.WetNoodleMode);
+                        break;
+                    case "malepartgain":
+                        if (args.Count < 2 || !TryFloat(args[1], out var mpg)) return (false, "usage: bounce malepartgain <0..3>");
+                        BodyPhysicsRuntime.MalePartGain = Math.Clamp(mpg, 0f, 3.0f);
+                        res = (true, "bounce male_part_gain=" + BodyPhysicsRuntime.MalePartGain.ToString("0.00", CultureInfo.InvariantCulture));
+                        break;
+                    case "malepartsize":
+                        if (args.Count < 2 || !TryFloat(args[1], out var mps)) return (false, "usage: bounce malepartsize <0.6..2.2>");
+                        BodyPhysicsRuntime.MalePartSize = Math.Clamp(mps, 0.60f, 2.20f);
+                        res = (true, "bounce male_part_size=" + BodyPhysicsRuntime.MalePartSize.ToString("0.00", CultureInfo.InvariantCulture));
                         break;
                     case "save":
                         bool ok = BodyPhysicsRuntime.SaveConfig();

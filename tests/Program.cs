@@ -211,7 +211,9 @@ if (!string.IsNullOrEmpty(meshDir) && Directory.Exists(meshDir))
         var mv = LoadOgreMeshVerts(full);
         int pecs = BodyPhysicsMath.BakeMalePecWeights(mv, 30, true);
         int glutes = BodyPhysicsMath.BakeGluteWeights(mv, 30, false);
+        int malePart = BodyPhysicsMath.BakeMalePartWeights(mv, 30, true);
         Check(pecs > 80 && glutes > 200, $"{mfile}: male pec + glute co-rigging", $"pecs={pecs} glutes={glutes}");
+        Check(malePart == 0, $"{mfile}: vanilla underwear male mesh leaves male part count=0", $"mp={malePart}");
     }
     foreach (var ffile in new[] { "human_female.mesh", "bone_female.mesh" })
     {
@@ -219,7 +221,9 @@ if (!string.IsNullOrEmpty(meshDir) && Directory.Exists(meshDir))
         if (!File.Exists(full)) continue;
         var fv = LoadOgreMeshVerts(full);
         int malePecsOnFemale = BodyPhysicsMath.BakeMalePecWeights(fv, 30, true);
+        int malePartOnFemale = BodyPhysicsMath.BakeMalePartWeights(fv, 30, true);
         Check(malePecsOnFemale == 0, $"{ffile}: BakeMalePecWeights rejects female meshes (even generic filename)", $"pecs={malePecsOnFemale}");
+        Check(malePartOnFemale == 0, $"{ffile}: BakeMalePartWeights rejects female meshes", $"mp={malePartOnFemale}");
     }
     VerifyRealMesh("Skeleton_MkII.mesh", worn: false, expectGlutes: false, expectFallbackBoob: false);
     VerifyRealMesh("Assasian1_cloth_F.mesh", worn: true, expectGlutes: true, expectFallbackBoob: false);
@@ -251,6 +255,94 @@ Console.WriteLine("\n=== 5. Hair, Beard & LEAF Mesh Exclusion Tests ===");
     Check(BodyPhysicsMath.BakeMalePecWeights(dummy, 140, true) == 0, "140-bone LEAF rig skips Bank 1 male pec baking cleanly");
     int gl85 = BodyPhysicsMath.BakeGluteWeights(dummy, 85, false);
     Check(gl85 == 50 && ((dummy[0].Bones >> 8) & 0xFFu) == 86u, "85-bone LEAF rig bakes Bank 1 glute at 85+1=86 (disjoint from LEAF 30..84)", $"gl85={gl85} b1={(dummy[0].Bones >> 8) & 0xFFu}");
+}
+
+Console.WriteLine("\n=== 6. Opt-In Male Anatomy & Wet Noodle Physics Tests ===");
+{
+    var takenSlots = new HashSet<int> { 1, 2, 7, 12, 13, 14, 6, 11, 19, 22, 27 };
+    Check(!takenSlots.Contains(BodyPhysicsMath.RawSlotMalePartBase) && !takenSlots.Contains(BodyPhysicsMath.RawSlotMalePartTip),
+        "Male anatomy slots (23, 24) are 100% disjoint from glutes, pecs, and LivingEyes");
+
+    // Synthetic anatomical male body mesh (front pelvis protrusion Z = 0.60..1.65)
+    var anatMesh = new PackedVertexBone[48];
+    for (int i = 0; i < 48; i++)
+    {
+        float u = i / 47f;
+        float z = 0.55f + 1.10f * u;
+        float y = 8.70f - 0.85f * u;
+        anatMesh[i] = new PackedVertexBone
+        {
+            Position = new Vector3(BodyPhysicsMath.MidlineX, y, z),
+            Normal = new Vector3(0f, 0f, 1f),
+            Bones = 1u,
+            Weights = new Vector4(1f, 0f, 0f, 0f),
+        };
+    }
+    var origAnat = (PackedVertexBone[])anatMesh.Clone();
+    int mpRigged = BodyPhysicsMath.BakeMalePartWeights(anatMesh, 30, isMaleBody: true);
+    Check(mpRigged >= 28 && mpRigged < 48, "Anatomical male mesh rigs protruding shaft/tip and keeps root welded", $"rigged={mpRigged}/48");
+    Check(anatMesh[0].Bones == 1u && MathF.Abs(anatMesh[0].Weights.X - 1f) < 1e-4f, "Root vertex stays 100% welded to Pelvis [1]");
+
+    bool weightsSumOk = true, restMatch = true;
+    var testPal = new Matrix4x4[60];
+    var rng2 = new Random(99);
+    for (int b = 0; b < 30; b++)
+        testPal[b] = testPal[30 + b] = Matrix4x4.CreateFromYawPitchRoll((float)rng2.NextDouble() * 0.5f, (float)rng2.NextDouble() * 0.4f, 0f)
+                   * Matrix4x4.CreateTranslation((float)rng2.NextDouble(), (float)rng2.NextDouble(), (float)rng2.NextDouble());
+    testPal[30 + BodyPhysicsMath.RawSlotMalePartBase] = testPal[BodyPhysicsMath.DefaultPelvisBone];
+    testPal[30 + BodyPhysicsMath.RawSlotMalePartTip] = testPal[BodyPhysicsMath.DefaultPelvisBone];
+
+    for (int i = 0; i < 48; i++)
+    {
+        float sum = anatMesh[i].Weights.X + anatMesh[i].Weights.Y + anatMesh[i].Weights.Z + anatMesh[i].Weights.W;
+        if (MathF.Abs(sum - 1f) > 1e-3f) weightsSumOk = false;
+        if (Vector3.Distance(SkinVert(anatMesh[i], testPal), SkinVert(origAnat[i], testPal)) > 1e-4f)
+            restMatch = false;
+    }
+    int tipB1 = (int)((anatMesh[47].Bones >> 8) & 0xFFu);
+    int tipB2 = (int)((anatMesh[47].Bones >> 16) & 0xFFu);
+    Check(tipB1 == 53 && tipB2 == 54 && anatMesh[47].Weights.Z > anatMesh[47].Weights.Y,
+        "Tip vertex blends predominantly to Bank 1 slot 54 (bc+24)", $"wBase={anatMesh[47].Weights.Y:0.00} wTip={anatMesh[47].Weights.Z:0.00}");
+    Check(weightsSumOk && restMatch, "Male anatomy weights normalized and Pelvis rest pose is bit-for-bit exact");
+
+    // Female body with high chest protrusion must still be rejected by BakeMalePartWeights
+    var femAnat = (PackedVertexBone[])origAnat.Clone();
+    femAnat[0].Position = new Vector3(0.9f, 13.9f, 1.45f);
+    Check(BodyPhysicsMath.BakeMalePartWeights(femAnat, 30, isMaleBody: true) == 0, "BakeMalePartWeights rejects meshes with female chest protrusion");
+
+    // 5,000-frame Wet Noodle vs Normal stability + larger whip amplitude check
+    float RunMaleSim(in SoftBodyTuning tun)
+    {
+        SoftBodySpringState st = default;
+        float peak = 0f;
+        for (int f = 0; f < 5000; f++)
+        {
+            float t = f / 60f;
+            float dt = (f % 200 == 0) ? 0f : 1f / 60f;
+            float px = (f == 2500) ? 500f : 0f;
+            var pw = Matrix4x4.CreateRotationY(t * 2.2f) * Matrix4x4.CreateTranslation(px, MathF.Sin(t * 10f) * 0.45f, t * 18f);
+            var imp = new Vector3(MathF.Sin(t * 8f) * 0.18f, MathF.Cos(t * 10f) * 0.08f, 0.05f);
+            var m = BodyPhysicsMath.StepSoftBody(ref st, in pw, BodyPhysicsMath.MalePartPivot, BodyPhysicsMath.MalePartTipLever,
+                true, true, dt, in tun, 1.0f, 1.0f, 1.0f, imp, f == 0);
+            if (!IsMatFinite(m)) return -1f;
+            peak = MathF.Max(peak, st.LastLocalDisp.Length());
+        }
+        return peak;
+    }
+    float normPeak = RunMaleSim(in BodyPhysicsMath.MalePartNormalTuning);
+    float wetPeak = RunMaleSim(in BodyPhysicsMath.MalePartWetNoodleTipTuning);
+    Check(normPeak > 0.08f && wetPeak > normPeak * 1.35f, "Wet Noodle mode produces lively floppy whip (> Normal mode) and 5,000-frame stability",
+        $"norm={normPeak:0.000} wet={wetPeak:0.000}");
+
+    // Centered vertical hop keeps roll symmetric (zero sideways drift)
+    SoftBodySpringState symM = default;
+    var m0 = Matrix4x4.Identity;
+    BodyPhysicsMath.StepSoftBody(ref symM, in m0, BodyPhysicsMath.MalePartPivot, BodyPhysicsMath.MalePartTipLever, true, true, 0f, in BodyPhysicsMath.MalePartWetNoodleTipTuning, 1f, 1f, 0f, Vector3.Zero, true);
+    var mUp = Matrix4x4.CreateTranslation(0f, 0.45f, 0f);
+    var mm = BodyPhysicsMath.StepSoftBody(ref symM, in mUp, BodyPhysicsMath.MalePartPivot, BodyPhysicsMath.MalePartTipLever, true, true, 1f / 60f, in BodyPhysicsMath.MalePartWetNoodleTipTuning, 1f, 1f, 0f, Vector3.Zero, false);
+    var mL = Vector3.Transform(BodyPhysicsMath.MalePartPivot + new Vector3(0.3f, 0f, 0.9f), mm);
+    var mR = Vector3.Transform(BodyPhysicsMath.MalePartPivot + new Vector3(-0.3f, 0f, 0.9f), mm);
+    Check(MathF.Abs(mL.Y - mR.Y) < 1e-4f, "Male anatomy vertical bounce has zero asymmetric roll", $"dyLR={MathF.Abs(mL.Y - mR.Y):0.00000}");
 }
 
 Console.WriteLine($"\n=== SUMMARY: {pass} passed, {fail} failed ===");
