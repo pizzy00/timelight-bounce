@@ -1,4 +1,4 @@
-﻿// TimeLight Bounce 1.1.0: Pure zero-dependency soft-body physics math, mesh classification,
+// TimeLight Bounce: Pure zero-dependency soft-body physics math, mesh classification,
 // glute virtual-bank weight baking, fallback breast weight baking, opt-in male anatomy baking, and armor stiffness estimation.
 // Designed for 100% deterministic offline unit testing against real Kenshi Ogre meshes.
 using System;
@@ -52,6 +52,9 @@ namespace TimeLightBounce
         // Measured anatomical landmarks from Kenshi female_skeleton.skeleton / male_skeleton.skeleton & real body meshes:
         // Coordinate convention: +Y = Up, +Z = Forward, +X = Character Left, Pelvis/Spine midline Cx = -0.04.
         public const float MidlineX = -0.04f;
+        // LEAF cloth requires one palette, even if its rig has the same bone count as hair-only rigs.
+        public static int MeshBoneCount(int rigBones, bool leafCloth) => rigBones > 30 && leafCloth ? 255 : rigBones;
+
         public const int MaxSupportedRigBones = 126; // 2 * 126 = 252 <= 255 (uses Meitou's native SwayPalette Bank 1!)
 
         // Native vanilla bone indices on female_skeleton.skeleton / male_skeleton.skeleton (30 bones, 0..29)
@@ -828,7 +831,8 @@ namespace TimeLightBounce
             Vector3 extraImpulseLocal,
             bool snap)
         {
-            if (gainMul <= 0.001f || !ExtractBasis(in boneToWorld, out var right, out var up, out var forward, out float worldScale))
+            if (gainMul <= 0.001f || !IsFinite(boneToWorld.Translation) || !IsFinite(extraImpulseLocal)
+                || !ExtractBasis(in boneToWorld, out var right, out var up, out var forward, out float worldScale))
             {
                 state.Valid = false;
                 state.LastLocalDisp = Vector3.Zero;
@@ -859,8 +863,8 @@ namespace TimeLightBounce
 
             // Reset cleanly on first frame, snap/teleport, non-finite state, or huge single-frame warp
             bool badDt = !float.IsFinite(dt) || dt < 0f || dt > 0.25f;
-            float jumpDist = state.Valid ? Vector3.Distance(anchorWorld, state.PrevAnchor) : 0f;
-            if (!state.Valid || snap || badDt || !IsFinite(state.WorldPos) || !IsFinite(state.WorldVel) || jumpDist > 12f * worldScale)
+            float jumpDistSq = state.Valid ? Vector3.DistanceSquared(anchorWorld, state.PrevAnchor) : 0f;
+            if (!state.Valid || snap || badDt || !IsFinite(state.WorldPos) || !IsFinite(state.WorldVel) || jumpDistSq > 144f * worldScale * worldScale)
             {
                 state.WorldPos = targetWorld;
                 state.WorldVel = Vector3.Zero;
@@ -885,6 +889,7 @@ namespace TimeLightBounce
 
                 // Soft inertial amplification: slightly boost acceleration response relative to targetVel
                 // so quick footsteps and turns visibly excite the spring
+                float maxR = 0.85f * leverLen * Math.Clamp(effGain, 0.5f, 2.0f);
                 Vector3 prevT = state.PrevTarget;
                 for (int s = 1; s <= steps; s++)
                 {
@@ -896,7 +901,6 @@ namespace TimeLightBounce
 
                     // Hard safety sphere inside sub-step so extreme ragdoll flings can never diverge
                     Vector3 rel = state.WorldPos - subTarget;
-                    float maxR = 0.85f * leverLen * Math.Clamp(effGain, 0.5f, 2.0f);
                     float r2 = rel.LengthSquared();
                     if (r2 > maxR * maxR)
                     {
@@ -988,6 +992,14 @@ namespace TimeLightBounce
             return maxVal * MathF.Tanh(v / maxVal);
         }
 
+        // Only call for a body whose uploaded vertices reference these two virtual slots.
+        public static void RestMalePart(Span<Matrix4x4> bones, int boneCount)
+        {
+            if (boneCount <= RawSlotMalePartTip || boneCount > MaxSupportedRigBones || bones.Length < 2 * boneCount) return;
+            bones[boneCount + RawSlotMalePartBase] = bones[DefaultPelvisBone];
+            bones[boneCount + RawSlotMalePartTip] = bones[DefaultPelvisBone];
+        }
+
         static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
         /// <summary>
@@ -1007,7 +1019,8 @@ namespace TimeLightBounce
                         || s.Contains("chest") || s.Contains("top") || s.Contains("gi") || s.Contains("robe")
                         || s.Contains("rag") || s.Contains("cloth") || s.Contains("chain") || s.Contains("hauberk");
 
-            if (forChest && !isChest) return 1f;
+            // Generic labels such as "ARMOUR Samurai Legplates" must not damp the chest.
+            if (forChest && (!isChest || (isLeg && !s.Contains("robe") && !s.Contains("coat")))) return 1f;
             if (!forChest && !isLeg && !s.Contains("robe") && !s.Contains("coat")) return 1f;
 
             // Rigid heavy plate armor

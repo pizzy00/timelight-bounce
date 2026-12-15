@@ -1,4 +1,4 @@
-// TimeLight Bounce 1.1.0: standalone MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x code mod entry point.
+// TimeLight Bounce: standalone MeitouClient code mod entry point.
 // Copyright (C) 2026 TimeLight contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
@@ -68,6 +68,7 @@ namespace TimeLightBounce
                 h.Patch(m, new HarmonyMethod(typeof(Commands), nameof(Commands.ExecutePrefix)), null, null, null);
             });
 
+            int consoleFailures = failed;
             Try("CharacterContent.Build (enable native SwayPalette Bank 1 + LEAF rig context)", () =>
             {
                 var m = AccessTools.Method(typeof(CharacterContent), nameof(CharacterContent.Build), new[] { typeof(CharacterAppearance) })
@@ -102,35 +103,54 @@ namespace TimeLightBounce
                     && ps[8].Name == "worn" && ps[8].ParameterType == typeof(bool)
                     && (ps.Length == 9 || ps[9].Name == "sway"))
                     ?? throw new MissingMethodException("CharacterContent.Mesh(path, boneCount, ..., worn)");
-                BodyPhysicsRuntime.MeshHasSwayParam = m.GetParameters().Length == 10;
-                var pre = new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.MeshPrefix))
+                var pre = new HarmonyMethod(typeof(BodyPhysicsRuntime), m.GetParameters().Length == 9
+                    ? nameof(BodyPhysicsRuntime.LegacyMeshPrefix) : nameof(BodyPhysicsRuntime.MeshPrefix))
                 {
                     priority = Priority.Last,
                     after = new[] { "pza.leaf" }
                 };
                 h.Patch(m, pre, null, null, null);
+                var fitted = AccessTools.Method(typeof(CharacterContent), "FittedMesh");
+                if (fitted != null)
+                    h.Patch(fitted, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.FittedMeshPrefix))
+                    {
+                        priority = Priority.Last,
+                        after = new[] { "pza.leaf" }
+                    });
             });
 
-            Try("CharacterContent.PrepareMesh (auto-rig glutes, male pecs, and fallback female boobs)", () =>
+            Try("CharacterContent.Upload (track baked mesh regions)", () =>
             {
-                var m = AccessTools.Method(typeof(CharacterContent), "PrepareMesh")
-                    ?? throw new MissingMethodException("CharacterContent.PrepareMesh");
-                h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.PrepareMeshPostfix)), null, null);
+                var m = AccessTools.Method(typeof(CharacterContent), "Upload")
+                    ?? throw new MissingMethodException("CharacterContent.Upload");
+                h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.UploadPostfix)));
             });
 
             Try("CharacterRenderer.Sway (120 Hz soft-body spring solver)", () =>
             {
                 var m = AccessTools.Method(typeof(CharacterRenderer), "Sway")
                     ?? throw new MissingMethodException("CharacterRenderer.Sway");
-                h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.SwayPostfix)), null, null);
+                h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.LivePostfix)), null, null);
             });
 
-            Try("CharacterRenderer.BeginPortraitPose (sync Bank 1 slots for portraits)", () =>
+            Try("CharacterRenderer.PosePortrait (sync Bank 1 slots for portraits)", () =>
             {
-                var m = AccessTools.Method(typeof(CharacterRenderer), "BeginPortraitPose")
-                    ?? throw new MissingMethodException("CharacterRenderer.BeginPortraitPose");
-                h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.BeginPortraitPosePostfix)), null, null);
+                var m = AccessTools.Method(typeof(CharacterRenderer), "PosePortrait")
+                    ?? throw new MissingMethodException("CharacterRenderer.PosePortrait");
+                h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.LivePostfix)), null, null);
             });
+
+            // Never bake virtual indices without the complete set of hooks that maintains them.
+            if (failed == consoleFailures)
+            {
+                Try("CharacterContent.PrepareMesh (auto-rig bodies and clothing)", () =>
+                {
+                    var m = AccessTools.Method(typeof(CharacterContent), "PrepareMesh")
+                        ?? throw new MissingMethodException("CharacterContent.PrepareMesh");
+                    h.Patch(m, null, new HarmonyMethod(typeof(BodyPhysicsRuntime), nameof(BodyPhysicsRuntime.PrepareMeshPostfix)));
+                });
+            }
+            else Log.Error("Mesh baking disabled because a required renderer hook failed");
 
             Log.Info($"TimeLight Bounce {BodyPhysicsRuntime.Version} ready: {ok} patches, {failed} failed; preset={BodyPhysicsRuntime.ActivePreset}; command: bounce");
         }

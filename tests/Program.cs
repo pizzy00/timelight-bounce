@@ -345,6 +345,32 @@ Console.WriteLine("\n=== 6. Opt-In Male Anatomy & Wet Noodle Physics Tests ===")
     Check(MathF.Abs(mL.Y - mR.Y) < 1e-4f, "Male anatomy vertical bounce has zero asymmetric roll", $"dyLR={MathF.Abs(mL.Y - mR.Y):0.00000}");
 }
 
+Console.WriteLine("\n=== Runtime regression checks ===");
+{
+    Check(BodyPhysicsMath.MeshBoneCount(30, false) == 30, "Vanilla cache key unchanged");
+    Check(BodyPhysicsMath.MeshBoneCount(63, false) == 63 && BodyPhysicsMath.MeshBoneCount(63, true) == 255,
+        "Hair-only and cloth cache keys are disjoint at equal bone counts");
+    var pal = new Matrix4x4[126];
+    for (int i = 0; i < pal.Length; i++) pal[i] = Matrix4x4.CreateTranslation(i, 0, 0);
+    BodyPhysicsMath.RestMalePart(pal, 63);
+    bool clean = true;
+    for (int i = 0; i < pal.Length; i++)
+        clean &= pal[i].M41 == (i == 86 || i == 87 ? 1 : i);
+    Check(clean, "Extended rig resets only the two weighted slots, preserving eyes and gear");
+    BodyPhysicsMath.RestMalePart(pal.AsSpan(0, 30), 30);
+    Check(pal[23].M41 == 23, "No virtual slot writes for a single-bank pose");
+    Check(BodyPhysicsMath.EstimatePartStiffness("ARMOUR Samurai Legplates", true, true) == 1f
+        && BodyPhysicsMath.EstimatePartStiffness("ARMOUR Samurai Legplates", true, false) == 0.35f,
+        "Leg armor only dampens lower-body physics");
+    var st = new SoftBodySpringState { Valid = true, LastLocalDisp = Vector3.One };
+    var invalid = Matrix4x4.CreateTranslation(float.NaN, 0f, 0f);
+    Matrix4x4 Step(Matrix4x4 m) => BodyPhysicsMath.StepSoftBody(ref st, m,
+        BodyPhysicsMath.LGlutePivot, BodyPhysicsMath.LGluteLever, true, false, 1f/60, assT, 1, 1, 1, Vector3.Zero, false);
+    Check(Step(invalid) == Matrix4x4.Identity && !st.Valid && st.LastLocalDisp == Vector3.Zero,
+        "Invalid translation cannot contaminate the skinning palette");
+    Check(IsMatFinite(Step(Matrix4x4.Identity)) && st.Valid, "Spring recovers after invalid frame");
+}
+
 Console.WriteLine($"\n=== SUMMARY: {pass} passed, {fail} failed ===");
 return fail == 0 ? 0 : 1;
 
@@ -368,11 +394,23 @@ static Vector3 SkinVert(PackedVertexBone v, Matrix4x4[] pal)
 static PackedVertexBone[] LoadOgreMeshVerts(string path)
 {
     byte[] data = File.ReadAllBytes(path);
+    int ChunkLength(int offset, int end)
+    {
+        if (end > data.Length || offset < 0 || offset > end - 6)
+            throw new InvalidDataException($"Truncated chunk in {path} at {offset}");
+        int length = BitConverter.ToInt32(data, offset + 2);
+        // Some exported submeshes underreport the parent size. Require forward progress
+        // and a complete chunk in the file, while tolerating that exporter quirk.
+        if (length < 6 || length > data.Length - offset)
+            throw new InvalidDataException($"Invalid chunk length {length} in {path} at {offset}");
+        return length;
+    }
+
     int pos = 2;
     while (pos < data.Length && data[pos] != '\n') pos++;
     pos++;
     ushort cid = BitConverter.ToUInt16(data, pos);
-    int clen = BitConverter.ToInt32(data, pos + 2);
+    int clen = ChunkLength(pos, data.Length);
     int mend = pos + clen;
     int p = pos + 7;
 
@@ -389,7 +427,7 @@ static PackedVertexBone[] LoadOgreMeshVerts(string path)
         while (q + 6 <= end)
         {
             ushort c2 = BitConverter.ToUInt16(data, q);
-            int l2 = BitConverter.ToInt32(data, q + 2);
+            int l2 = ChunkLength(q, end);
             int ce = q + l2;
             if (c2 == 0x5100)
             {
@@ -397,7 +435,7 @@ static PackedVertexBone[] LoadOgreMeshVerts(string path)
                 while (r + 6 <= ce)
                 {
                     ushort ec = BitConverter.ToUInt16(data, r);
-                    int el = BitConverter.ToInt32(data, r + 2);
+                    int el = ChunkLength(r, ce);
                     if (ec == 0x5110)
                         decl.Add((BitConverter.ToUInt16(data, r + 6), BitConverter.ToUInt16(data, r + 10), BitConverter.ToUInt16(data, r + 12)));
                     r += el;
@@ -438,7 +476,7 @@ static PackedVertexBone[] LoadOgreMeshVerts(string path)
     while (p + 6 <= mend)
     {
         ushort c = BitConverter.ToUInt16(data, p);
-        int l = BitConverter.ToInt32(data, p + 2);
+        int l = ChunkLength(p, mend);
         int ce = p + l;
         if (c == 0x5000) ParseGeom(p + 6, ce);
         else if (c == 0x7000)
@@ -463,7 +501,7 @@ static PackedVertexBone[] LoadOgreMeshVerts(string path)
                 while (q + 6 <= ce)
                 {
                     ushort sc = BitConverter.ToUInt16(data, q);
-                    int sl = BitConverter.ToInt32(data, q + 2);
+                    int sl = ChunkLength(q, ce);
                     if (sc == 0x5000) ParseGeom(q + 6, q + sl);
                     else if (sc == 0x4100)
                     {
@@ -475,6 +513,9 @@ static PackedVertexBone[] LoadOgreMeshVerts(string path)
                     }
                     q += sl;
                 }
+                // OGRE submesh lengths can end inside the last weight record.
+                // Continue at its actual end instead of interpreting a float as a chunk header.
+                if (q > ce) ce = q;
             }
         }
         p = ce;

@@ -1,9 +1,9 @@
-TimeLight Bounce 1.1.0 [MeitouClient Only]
+TimeLight Bounce 1.1.3 [MeitouClient Only]
 ==========================================
 
 Real-time 120 Hz soft-body breast, glute, subtle male chest pec, and
 opt-in male anatomy physics (OFF by default; works with third-party
-anatomical male body mods) for Kenshi on MeitouClient (0.24.x - 0.27.x).
+anatomical male body mods) for Kenshi on MeitouClient (0.24.x through 0.30.x).
 
 Does NOT work on stock Kenshi or RE_Kenshi. Active beta/WIP built with
 AI-assisted tooling (open-source GPL-3.0). Report bugs on the official
@@ -26,6 +26,7 @@ Configuration
                 bounce malepart <on|off> | wetnoodle <on|off> | malepartgain <0..3> | malepartsize <0.6..2.2>
                 bounce save | inspect
 - File config:  Copy bounce_config.example.json to bounce_config.json and edit any value.
+- Distance cutoff: min_pixels defaults to 28. Set it to 0 to disable the cutoff.
 - Hard disable: Place an empty file named "off" inside the TimeLightBounce folder.
 
 Source & License

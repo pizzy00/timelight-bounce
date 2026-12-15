@@ -4,7 +4,7 @@ Building TimeLight Bounce from Source
 Requirements
 ------------
 - .NET 9 SDK (or newer)
-- A local installation of MeitouClient (0.24.x, 0.25.x, 0.26.x, or 0.27.x)
+- A local installation of MeitouClient (0.24.x through 0.30.x)
 - Python 3 (only needed if regenerating package/TimeLightBounce.mod)
 
 Build the Mod

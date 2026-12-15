@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.3
+
+- Added MeitouClient 0.30.x support and tested the full 128-mod show configuration on 0.30.2.
+- Track mesh weights through upload and skip unused springs. Vanilla bodies no longer trigger the optional solver or overwrite its two bone slots.
+- Reuse mesh preparation buffers, remove per-pose cache allocations and respect the existing 28-pixel distance cutoff.
+- Keep LEAF cloth on a single bone palette while allowing hair-only rigs to use secondary motion. Preserve other mods' eye animation during pose resets.
+- Read ragdoll state from the current pose, reset springs on asset changes and correct portrait handling and leg armor damping.
+- Both optional modes remain off by default.
+
+## 1.1.2
+
+- Expanded `gameVersion` range to `>=0.24.0 <0.30.0` for official stable **MeitouClient 0.29.0** support (`Meitou.Tests.dll` unchanged, preserving binary compatibility across `0.24.x` through `0.29.x`).
+
+## 1.1.1
+
+- Added verified **MeitouClient 0.28.2** support (`gameVersion: ">=0.24.0 <0.29.0"`, verified with `refcheck`: 78/78 client references present, 0 missing).
+- Kept binary compatibility across MeitouClient `0.24.x` through `0.28.x` unchanged (`Meitou.Tests.dll` untouched).
+
 ## 1.1.0
 
 - **Opt-In Male Anatomy Physics + Wet Noodle Mode (OFF by default):**

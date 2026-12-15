@@ -1,4 +1,4 @@
-// TimeLight Bounce 1.0.3: Harmony runtime for MeitouClient 0.24.x / 0.25.x / 0.26.x / 0.27.x.
+// TimeLight Bounce: Harmony runtime for MeitouClient.
 // Copyright (C) 2026 TimeLight contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
@@ -12,6 +12,7 @@
 //   so any engine Bank 0 -> Bank 1 copy (Freeze, PosePortrait, KO/ragdoll, robots) produces the exact
 //   vanilla rest pose with zero stretched vertices.
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -23,8 +24,6 @@ using System.Text.Json;
 using HarmonyLib;
 using Meitou.Data.Characters;
 using Meitou.Game.Rendering.Characters;
-using Meitou.Game.Rendering.Frame;
-using Meitou.Game.Rendering.Gpu;
 using Meitou.Game.Rendering.Objects;
 
 namespace TimeLightBounce
@@ -42,8 +41,12 @@ namespace TimeLightBounce
         public int RBoob = -1;
         public bool HasLeafGlutes;
         public bool HasBoobs => LBoob >= 0 && RBoob >= 0 && LBoob < BoneCount && RBoob < BoneCount;
-        public bool HasMalePecBones => !HasBoobs && Spine1 >= 0 && Spine2 >= 0 && BoneCount <= BodyPhysicsMath.MaxSupportedRigBones;
-        public bool HasGluteBones => !HasLeafGlutes && Pelvis >= 0 && LThigh >= 0 && RThigh >= 0 && BoneCount <= BodyPhysicsMath.MaxSupportedRigBones;
+        // The mesh baker uses these exact numeric slots. Do not animate unrelated bones on custom rigs.
+        public bool HasMalePecBones => !HasBoobs && Spine1 == BodyPhysicsMath.DefaultSpine1Bone
+            && Spine2 == BodyPhysicsMath.DefaultSpine2Bone && Spine2 < BoneCount;
+        public bool HasGluteBones => !HasLeafGlutes && Pelvis == BodyPhysicsMath.DefaultPelvisBone
+            && LThigh == BodyPhysicsMath.DefaultLThighBone && RThigh == BodyPhysicsMath.DefaultRThighBone
+            && Spine == BodyPhysicsMath.DefaultSpineBone && Spine < BoneCount;
     }
 
     /// <summary>
@@ -52,7 +55,11 @@ namespace TimeLightBounce
     /// </summary>
     internal static class LeafCompat
     {
-        static int _probeState; // 0 = not probed, 1 = probed (not found), 2 = found
+        static object _byRig;
+        static MethodInfo _tryGetRig;
+        static FieldInfo _segments;
+        static readonly object ProbeLock = new();
+        static volatile int _probeState; // 0 = not probed, 1 = probed (not found), 2 = found
         static Func<bool> _getLeafOn;
         static Func<bool> _getChestOn;
         static Func<bool> _getGluteOn;
@@ -66,6 +73,7 @@ namespace TimeLightBounce
         {
             var dm = new DynamicMethod("sget_" + fi.Name, typeof(TVal), Type.EmptyTypes, typeof(LeafCompat), true);
             var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Volatile);
             il.Emit(OpCodes.Ldsfld, fi);
             il.Emit(OpCodes.Ret);
             return (Func<TVal>)dm.CreateDelegate(typeof(Func<TVal>));
@@ -73,7 +81,13 @@ namespace TimeLightBounce
 
         public static void Probe()
         {
-            if (_probeState == 2) return;
+            if (_probeState != 0) return;
+            lock (ProbeLock)
+                if (_probeState == 0) ProbeOnce();
+        }
+
+        static void ProbeOnce()
+        {
             try
             {
                 var asms = AppDomain.CurrentDomain.GetAssemblies();
@@ -107,6 +121,14 @@ namespace TimeLightBounce
 
                     _fRigFilesDir = AccessTools.Field(leafType, "RigFilesDir");
                     RefreshRigFilesDir();
+                    var store = asms[i].GetType("PZA.LEAF.Meitou.Cloth.RigStore");
+                    if (store != null)
+                    {
+                        _byRig = AccessTools.Field(store, "ByRig")?.GetValue(null);
+                        _tryGetRig = _byRig?.GetType().GetMethod("TryGetValue");
+                        var ext = asms[i].GetType("PZA.LEAF.Meitou.Cloth.ExtRig");
+                        if (ext != null) _segments = AccessTools.Field(ext, "Segments");
+                    }
                     _probeState = 2;
                     Log.Info("LEAF detected: enabling extended-rig Bank 1 isolation and controller handoff");
                     return;
@@ -118,6 +140,21 @@ namespace TimeLightBounce
                 _probeState = 1;
                 Log.Error("LeafCompat.Probe: " + e.Message);
             }
+        }
+
+        // Only called while building an extended rig. Unknown LEAF versions keep the
+        // conservative single palette, while a confirmed hair-only rig can use Bank 1.
+        public static bool NeedsClothPalette(SkeletonRig rig)
+        {
+            if (rig.BoneCount <= 30 || !Detected) return false;
+            if (_tryGetRig == null || _segments == null) return true;
+            try
+            {
+                object[] args = { rig, null };
+                if (_tryGetRig.Invoke(_byRig, args) is not true) return true;
+                return _segments.GetValue(args[1]) is not Array { Length: 0 };
+            }
+            catch { return true; }
         }
 
         public static void RefreshRigFilesDir()
@@ -175,10 +212,14 @@ namespace TimeLightBounce
 
     internal sealed class AssetPhysicsProfile
     {
+        public RigBoneMap Rig;
         public bool IsRobot;
         public bool IsHiver;
         public bool HasFemaleBoobs;
         public bool HasOrganicGlutes;
+        public bool HasPecMesh;
+        public bool HasMalePartMesh;
+        public bool HasBackpackSway;
         public float BoobMassScale = 1f;
         public float AssMassScale = 1f;
         public float ChestArmorFactor = 1f;
@@ -196,7 +237,8 @@ namespace TimeLightBounce
         public SoftBodySpringState MalePartBase;
         public SoftBodySpringState MalePartTip;
         public double LastMotionSec = double.NaN;
-        public long LastPosed = -1;
+        public AssetPhysicsProfile LastProfile;
+        public bool LastRagdoll;
         public float PrevLThighY;
         public float PrevRThighY;
         public bool HasPrevThigh;
@@ -205,17 +247,27 @@ namespace TimeLightBounce
         public float LastLegArmor = 1f;
         public float LastBoobMass = 1f;
         public float LastAssMass = 1f;
+
+        public void ResetSprings()
+        {
+            HasPrevThigh = false;
+            LBoob = RBoob = LGlute = RGlute = MalePartBase = MalePartTip = default;
+        }
     }
 
-    internal static unsafe class BodyPhysicsRuntime
+    internal static class BodyPhysicsRuntime
     {
-        public const string Version = "1.1.0";
+        public static readonly string Version = typeof(BodyPhysicsRuntime).Assembly.GetName().Version.ToString(3);
         public static string ModFolder = "";
 
         // Per-build render-thread context for LEAF extended-rig isolation
-        [ThreadStatic] static bool _tInBuild;
-        [ThreadStatic] static int _tBuildRigBc;
-        internal static bool MeshHasSwayParam;
+        internal struct BuildContext
+        {
+            public bool Active;
+            public SkeletonRig Rig;
+            public bool Cloth;
+        }
+        [ThreadStatic] static BuildContext _build;
 
         // Live runtime settings (tunable via Settings > Mods > TimeLight Bounce, 'bounce' console command, or bounce_config.json)
         public static bool On = true;
@@ -251,6 +303,10 @@ namespace TimeLightBounce
         public static double UsAvg, UsMax;
         public static string LastError = "";
 
+        // Follow the actual mesh through background preparation, GPU upload and asset reuse.
+        // A filename or a global bake count cannot distinguish cached rig variants.
+        sealed record BakedRegions(bool Glutes, bool Pecs, bool MalePart);
+        static readonly ConditionalWeakTable<object, BakedRegions> MeshRegions = new();
         static readonly ConditionalWeakTable<SkeletonRig, RigBoneMap> RigCache = new();
         static readonly ConditionalWeakTable<CharacterAsset, AssetPhysicsProfile> AssetProfiles = new();
         static readonly ConditionalWeakTable<object, CharPhysicsState> CharStates = new();
@@ -260,19 +316,13 @@ namespace TimeLightBounce
 
         // Pre-compiled zero-allocation getters for private CharacterRenderer / CharState / Prepared fields
         static Func<CharacterRenderer, double> _gMotionSeconds;
-        static Func<CharacterRenderer, Array> _gLive;
         static Func<CharacterRenderer, Matrix4x4[]> _gPortraitBones;
-        static Func<CharacterRenderer, Transient> _gBones;
-        static Func<Array, int, CharacterAsset> _gLiveAssetAt;
-        static Func<object, CharacterAsset> _gStateAsset;
+        static Func<object, object> _gUploadedGpu;
         static Func<object, Matrix4x4[]> _gStateBones;
         static Func<object, Matrix4x4> _gStateWorld;
         static Func<object, long> _gStatePosed;
-        static Func<object, bool> _gStateOffScreen;
-        static Func<object, object> _gStateRagdoll;
         static Func<object, object> _gPreparedMesh;
         static Func<object, PreparedPart[]> _gPreparedParts;
-        static FieldInfo _fPartArmourMetal;
         static bool _bound;
 
         static BodyPhysicsRuntime()
@@ -390,6 +440,7 @@ namespace TimeLightBounce
                         armor_damping = ArmorDampingOn,
                         include_hivers = IncludeHivers,
                         ragdoll_physics = RagdollPhysicsOn,
+                        min_pixels = MinPixels,
                     }, SaveJsonOptions)
                     : JsonSerializer.Serialize(new
                     {
@@ -408,6 +459,7 @@ namespace TimeLightBounce
                         armor_damping = ArmorDampingOn,
                         include_hivers = IncludeHivers,
                         ragdoll_physics = RagdollPhysicsOn,
+                        min_pixels = MinPixels,
                     }, SaveJsonOptions);
                 File.WriteAllText(cfgPath, json);
                 return true;
@@ -426,26 +478,14 @@ namespace TimeLightBounce
             {
                 var cr = typeof(CharacterRenderer);
                 var fMotion = AccessTools.Field(cr, "_motionSeconds") ?? throw new MissingFieldException("CharacterRenderer._motionSeconds");
-                var fLive = AccessTools.Field(cr, "_live") ?? throw new MissingFieldException("CharacterRenderer._live");
                 var fPortBones = AccessTools.Field(cr, "_portraitBones") ?? throw new MissingFieldException("CharacterRenderer._portraitBones");
-                var fBones = AccessTools.Field(cr, "_bones") ?? throw new MissingFieldException("CharacterRenderer._bones");
-
                 _gMotionSeconds = MakeFieldGetter<CharacterRenderer, double>(fMotion);
-                _gLive = MakeFieldGetter<CharacterRenderer, Array>(fLive);
                 _gPortraitBones = MakeFieldGetter<CharacterRenderer, Matrix4x4[]>(fPortBones);
-                _gBones = MakeFieldGetter<CharacterRenderer, Transient>(fBones);
-
-                var liveType = fLive.FieldType.GetElementType() ?? throw new MissingMemberException("CharacterRenderer.Live");
-                var fLiveAsset = AccessTools.Field(liveType, "Asset") ?? throw new MissingMemberException("Live.Asset");
-                _gLiveAssetAt = MakeStructArrayFieldGetter<CharacterAsset>(liveType, fLiveAsset);
 
                 var stateType = AccessTools.Inner(cr, "CharState") ?? throw new MissingMemberException("CharacterRenderer.CharState");
-                _gStateAsset = MakeObjFieldGetter<CharacterAsset>(stateType, AccessTools.Field(stateType, "Asset") ?? throw new MissingFieldException("CharState.Asset"));
                 _gStateBones = MakeObjFieldGetter<Matrix4x4[]>(stateType, AccessTools.Field(stateType, "Bones") ?? throw new MissingFieldException("CharState.Bones"));
                 _gStateWorld = MakeObjFieldGetter<Matrix4x4>(stateType, AccessTools.Field(stateType, "World") ?? throw new MissingFieldException("CharState.World"));
                 _gStatePosed = MakeObjFieldGetter<long>(stateType, AccessTools.Field(stateType, "Posed") ?? throw new MissingFieldException("CharState.Posed"));
-                _gStateOffScreen = MakeObjFieldGetter<bool>(stateType, AccessTools.Field(stateType, "OffScreen") ?? throw new MissingFieldException("CharState.OffScreen"));
-                _gStateRagdoll = MakeObjFieldGetter<object>(stateType, AccessTools.Field(stateType, "PosedRagdoll") ?? throw new MissingFieldException("CharState.PosedRagdoll"));
 
                 var cc = typeof(CharacterContent);
                 var prepType = AccessTools.Inner(cc, "Prepared") ?? throw new MissingMemberException("CharacterContent.Prepared");
@@ -455,7 +495,8 @@ namespace TimeLightBounce
                 _gPreparedMesh = MakeObjPropGetter<object>(prepType, pMesh);
                 _gPreparedParts = MakeObjPropGetter<PreparedPart[]>(prepMeshType, pParts);
 
-                _fPartArmourMetal = AccessTools.Field(typeof(PartMaterial), "ArmourMetal");
+                var loaded = AccessTools.Inner(cc, "LoadedMesh") ?? throw new MissingMemberException("CharacterContent.LoadedMesh");
+                _gUploadedGpu = MakeObjPropGetter<object>(loaded, AccessTools.Property(loaded, "Gpu") ?? throw new MissingMemberException("LoadedMesh.Gpu"));
 
                 _bound = true;
                 return true;
@@ -468,104 +509,88 @@ namespace TimeLightBounce
             }
         }
 
-        // Harmony Prefix + Finalizer on CharacterContent.Build(CharacterAppearance):
-        // Tracks the active character's final SkeletonRig.BoneCount on the render thread so non-LEAF body/cloth
-        // meshes on LEAF extended rigs (BoneCount > 30) never reuse the 30-bone Bank-1-rigged cache entry.
-        public static void BuildPrefix()
+        // Restore the outer build even on reentrant builds and exceptions.
+        public static void BuildPrefix(out BuildContext __state)
         {
-            _tInBuild = true;
-            _tBuildRigBc = 0;
-            if (!LeafCompat.Detected) LeafCompat.Probe();
+            __state = _build;
+            _build = new BuildContext { Active = true };
+            LeafCompat.Probe();
         }
 
-        public static Exception BuildFinalizer(Exception __exception)
+        public static Exception BuildFinalizer(Exception __exception, BuildContext __state)
         {
-            _tInBuild = false;
-            _tBuildRigBc = 0;
+            _build = __state;
             return __exception;
         }
 
-        // Harmony Postfix (Priority.Last, runs AFTER LEAF's BodyRigPostfix) on CharacterContent.BodyRig:
-        // Captures the final extended SkeletonRig.BoneCount (e.g. 30 for vanilla, 31..255 for LEAF extended rigs).
         public static void BodyRigPostfix(CharacterAppearance c, SkeletonRig __result)
         {
-            if (!_tInBuild || __result == null || c?.Animal != null) return;
-            _tBuildRigBc = __result.BoneCount;
+            if (!_build.Active || __result == null || c?.Animal != null) return;
+            _build.Rig = __result;
+            _build.Cloth = LeafCompat.NeedsClothPalette(__result);
             if (__result.BoneCount > 30)
                 System.Threading.Interlocked.Increment(ref LeafExtRigsSeen);
         }
 
-        // Harmony Prefix (Priority.Last, runs AFTER LEAF's MeshPrefix) on CharacterContent.Mesh:
-        // LEAF's MeshPrefix reduces boneCount from ext.Rig.BoneCount down to 30 for non-LEAF meshes so they share
-        // the 30-bone cache. Because TimeLight Bounce bakes Bank 1 indices (30 + b) into 30-bone body/cloth meshes,
-        // letting a LEAF extended rig (where 30..BoneCount-1 are LEAF cloth/hair/cape bones!) load a 30-bone cached
-        // body/cloth mesh would skin body/cloth vertices onto LEAF's cloth/hair bones.
-        // Restoring boneCount = _tBuildRigBc for Bounce-eligible non-LEAF meshes isolates their cache key cleanly:
-        //   - For 31..126 bones: Bank 1 sits safely at bc..2*bc-1, completely disjoint from LEAF's 30..bc-1.
-        //   - For >126 bones: Bounce skips Bank 1 baking so vertices stay strictly on vanilla 0..29 bones.
-        public static void MeshPrefix(object[] __args)
+        public static void MeshPrefix(string path, ref int? boneCount, bool icon, bool worn, GearSway.Bake? sway)
         {
-            if (!_tInBuild || _tBuildRigBc <= 30 || __args == null || __args.Length < 9) return;
-            try
-            {
-                if (__args[1] is not int bcArg || bcArg >= _tBuildRigBc) return;
-                if (__args[6] is bool icon && icon) return;
-                bool hasSway = MeshHasSwayParam && __args.Length >= 10 && __args[9] != null;
-                if (hasSway) return;
-
-                string path = __args[0] as string;
-                if (string.IsNullOrEmpty(path)) return;
-                if (BodyPhysicsMath.IsLeafGeneratedMesh(path) || LeafCompat.IsInLeafRigDir(path)) return;
-
-                bool worn = __args[8] is bool w && w;
-                // Pass includeHivers=true so cache isolation also protects Hiver bodies regardless of toggle state
-                if (BodyPhysicsMath.ClassifyMesh(path, worn, hasSway: false, isIcon: false, includeHivers: true) == BodyMeshKind.Excluded)
-                    return;
-
-                __args[1] = (int?)_tBuildRigBc;
-                System.Threading.Interlocked.Increment(ref LeafMeshSplits);
-            }
-            catch (Exception e)
-            {
-                LastError = "MeshPrefix: " + e.GetType().Name + ": " + e.Message;
-            }
+            if (!icon && !sway.HasValue) IsolateMesh(path, ref boneCount, worn);
         }
 
-        // Harmony Postfix on CharacterContent.Build(CharacterAppearance):
-        // Enables Meitou's native SwayPalette (2 * BoneCount matrices) on humanoid CharacterAssets.
-        // When LEAF is installed, extended LEAF rigs (bc > 30) keep SwayPalette untouched because LEAF's ClothChar
-        // requires state.Bones.Length == ext.Rig.BoneCount; standard 30-bone humanoids still get full Bank 1.
+        public static void LegacyMeshPrefix(string path, ref int? boneCount, bool icon, bool worn)
+        {
+            if (!icon) IsolateMesh(path, ref boneCount, worn);
+        }
+
+        public static void FittedMeshPrefix(string path, ref int? boneCount, bool worn, GearSway.Bake? sway)
+        {
+            if (!sway.HasValue) IsolateMesh(path, ref boneCount, worn);
+        }
+
+        // The cache key travels with the mesh to the preparation worker, unlike thread-local context.
+        static void IsolateMesh(string path, ref int? boneCount, bool worn)
+        {
+            if (_build.Rig == null || _build.Rig.BoneCount <= 30 || !boneCount.HasValue) return;
+            int key = BodyPhysicsMath.MeshBoneCount(_build.Rig.BoneCount, _build.Cloth);
+            if (boneCount >= key || LeafCompat.IsInLeafRigDir(path)) return;
+            if (BodyPhysicsMath.ClassifyMesh(path, worn, false, false, true) == BodyMeshKind.Excluded) return;
+            boneCount = key;
+            System.Threading.Interlocked.Increment(ref LeafMeshSplits);
+        }
+
         public static void BuildAssetPostfix(CharacterAsset __result)
         {
             if (__result == null || __result.Animal || __result.IsIcon || __result.Rig == null) return;
-            int bc = __result.Rig.BoneCount;
-            if (LeafCompat.Detected && bc > BodyPhysicsMath.DefaultRBoobBone + 1) return;
-            if (bc > BodyPhysicsMath.DefaultSpine2Bone && bc <= BodyPhysicsMath.MaxSupportedRigBones)
+            var rig = __result.Rig;
+            if (ReferenceEquals(_build.Rig, rig) ? _build.Cloth : LeafCompat.NeedsClothPalette(rig)) return;
+            if (rig.BoneCount > BodyPhysicsMath.DefaultSpine2Bone && rig.BoneCount <= BodyPhysicsMath.MaxSupportedRigBones)
                 __result.SwayPalette = true;
         }
 
-        static void WriteRestBank1Slots(Span<Matrix4x4> bones, int bc, RigBoneMap rigMap, bool preserveBackpackSway)
+        // Only reset slots owned by this mesh. A full copy would erase other mods' eye animation
+        // and native backpack sway.
+        static void WriteRestBank1Slots(Matrix4x4[] bones, int bc, AssetPhysicsProfile profile)
         {
-            if (bones.Length < bc * 2) return;
-            // For exact-modulo Bank 1 (bc + b), copying Bank 0 into Bank 1 gives the exact vanilla rest pose.
-            // If GearSway is active on a skinned backpack, preserve bc+13..29 and only reset glute bones.
-            if (!preserveBackpackSway)
+            if (profile.HasOrganicGlutes)
             {
-                bones.Slice(0, bc).CopyTo(bones.Slice(bc, bc));
+                bones[bc + BodyPhysicsMath.DefaultPelvisBone] = bones[BodyPhysicsMath.DefaultPelvisBone];
+                bones[bc + BodyPhysicsMath.DefaultLThighBone] = bones[BodyPhysicsMath.DefaultLThighBone];
+                bones[bc + BodyPhysicsMath.DefaultRThighBone] = bones[BodyPhysicsMath.DefaultRThighBone];
+                bones[bc + BodyPhysicsMath.DefaultSpineBone] = bones[BodyPhysicsMath.DefaultSpineBone];
             }
-            else
+            if (profile.HasPecMesh && !profile.HasBackpackSway)
             {
-                if ((uint)rigMap.Pelvis < (uint)bc) bones[bc + rigMap.Pelvis] = bones[rigMap.Pelvis];
-                if ((uint)rigMap.LThigh < (uint)bc) bones[bc + rigMap.LThigh] = bones[rigMap.LThigh];
-                if ((uint)rigMap.RThigh < (uint)bc) bones[bc + rigMap.RThigh] = bones[rigMap.RThigh];
-                if ((uint)rigMap.Spine < (uint)bc)  bones[bc + rigMap.Spine]  = bones[rigMap.Spine];
+                bones[bc + BodyPhysicsMath.DefaultSpine1Bone] = bones[BodyPhysicsMath.DefaultSpine1Bone];
+                bones[bc + BodyPhysicsMath.DefaultSpine2Bone] = bones[BodyPhysicsMath.DefaultSpine2Bone];
             }
-            // Always bind virtual male anatomy slots (bc + 23 / bc + 24) to Pelvis rest pose when disabled/paused/portrait
-            if (!rigMap.HasBoobs && (uint)rigMap.Pelvis < (uint)bc)
-            {
-                if (BodyPhysicsMath.RawSlotMalePartBase < bc) bones[bc + BodyPhysicsMath.RawSlotMalePartBase] = bones[rigMap.Pelvis];
-                if (BodyPhysicsMath.RawSlotMalePartTip < bc)  bones[bc + BodyPhysicsMath.RawSlotMalePartTip]  = bones[rigMap.Pelvis];
-            }
+            if (profile.HasMalePartMesh)
+                BodyPhysicsMath.RestMalePart(bones, bc);
+        }
+
+        public static void UploadPostfix(object __0, object __result)
+        {
+            if (__0 != null && __result != null && MeshRegions.TryGetValue(__0, out var regions))
+                MeshRegions.AddOrUpdate(_gUploadedGpu(__result), regions);
         }
 
         // Harmony Postfix on CharacterContent.PrepareMesh:
@@ -583,16 +608,15 @@ namespace TimeLightBounce
             {
                 if (!_bound || __result == null || !boneCount.HasValue) return;
                 int bc = boneCount.Value;
-                if (bc <= BodyPhysicsMath.DefaultRThighBone) return;
+                if (bc <= BodyPhysicsMath.DefaultSpine2Bone) return;
                 if (!LeafCompat.Detected && bc > BodyPhysicsMath.DefaultRBoobBone + 1) LeafCompat.Probe();
                 if (LeafCompat.IsInLeafRigDir(path)) return;
 
                 var kind = BodyPhysicsMath.ClassifyMesh(path, worn, sway.HasValue, icon, IncludeHivers);
                 if (kind == BodyMeshKind.Excluded) return;
 
-                // On LEAF extended rigs (bc > 30), keep Bank 1 clean so LEAF ClothChar (which requires bones.Length == bc)
-                // runs with zero refusals; native Bank 0 female boobs (28/29) still work cleanly.
-                bool allowBank1 = !(LeafCompat.Detected && bc > BodyPhysicsMath.DefaultRBoobBone + 1);
+                // LEAF cloth was isolated under key 255. Other supported extended rigs can use Bank 1.
+                bool allowBank1 = bc <= BodyPhysicsMath.MaxSupportedRigBones;
 
                 var prepMesh = _gPreparedMesh(__result);
                 if (prepMesh == null) return;
@@ -604,6 +628,8 @@ namespace TimeLightBounce
                 int totalGluteVerts = 0;
                 int totalFallbackBoobVerts = 0;
                 int totalMalePartVerts = 0;
+                int totalPecVerts = 0;
+                if (!allowBank1 && !isFemaleHint) return;
 
                 for (int pi = 0; pi < parts.Length; pi++)
                 {
@@ -611,42 +637,41 @@ namespace TimeLightBounce
                     if (mp == null || !mp.Skinned || mp.Vertices == null || mp.Vertices.Length < 24) continue;
 
                     var src = mp.Vertices;
-                    var buf = new PackedVertexBone[src.Length];
-                    for (int vi = 0; vi < src.Length; vi++)
+                    var rented = ArrayPool<PackedVertexBone>.Shared.Rent(src.Length);
+                    try
                     {
-                        buf[vi] = new PackedVertexBone
+                        var buf = rented.AsSpan(0, src.Length);
+                        for (int vi = 0; vi < src.Length; vi++)
                         {
-                            Position = src[vi].Position,
-                            Normal = src[vi].Normal,
-                            Bones = src[vi].Bones,
-                            Weights = src[vi].Weights,
-                        };
-                    }
+                            buf[vi] = new PackedVertexBone
+                            {
+                                Position = src[vi].Position, Normal = src[vi].Normal,
+                                Bones = src[vi].Bones, Weights = src[vi].Weights,
+                            };
+                        }
 
-                    int fb = 0;
-                    if (isFemaleHint)
-                        fb = BodyPhysicsMath.BakeFallbackBoobWeights(buf, bc, isFemaleBodyHint: true);
-                    else if (allowBank1 && kind == BodyMeshKind.OrganicMaleBody)
-                        fb = BodyPhysicsMath.BakeMalePecWeights(buf, bc, isMaleBody: true);
+                        bool male = allowBank1 && kind == BodyMeshKind.OrganicMaleBody;
+                        int fb = isFemaleHint ? BodyPhysicsMath.BakeFallbackBoobWeights(buf, bc, true) : 0;
+                        int pec = male ? BodyPhysicsMath.BakeMalePecWeights(buf, bc, true) : 0;
+                        int gl = allowBank1 ? BodyPhysicsMath.BakeGluteWeights(buf, bc, isWornCloth) : 0;
+                        int mpCount = male ? BodyPhysicsMath.BakeMalePartWeights(buf, bc, true) : 0;
+                        if (fb + pec + gl + mpCount == 0) continue;
 
-                    int gl = allowBank1 ? BodyPhysicsMath.BakeGluteWeights(buf, bc, isWornCloth) : 0;
-                    int malePartCnt = (allowBank1 && kind == BodyMeshKind.OrganicMaleBody)
-                        ? BodyPhysicsMath.BakeMalePartWeights(buf, bc, isMaleBody: true)
-                        : 0;
-
-                    if (fb > 0 || gl > 0 || malePartCnt > 0)
-                    {
                         for (int vi = 0; vi < src.Length; vi++)
                         {
                             src[vi].Bones = buf[vi].Bones;
                             src[vi].Weights = buf[vi].Weights;
                         }
                         totalFallbackBoobVerts += fb;
+                        totalPecVerts += pec;
                         totalGluteVerts += gl;
-                        totalMalePartVerts += malePartCnt;
+                        totalMalePartVerts += mpCount;
                     }
+                    finally { ArrayPool<PackedVertexBone>.Shared.Return(rented); }
                 }
 
+                if (totalGluteVerts + totalPecVerts + totalMalePartVerts > 0)
+                    MeshRegions.AddOrUpdate(prepMesh, new BakedRegions(totalGluteVerts > 0, totalPecVerts > 0, totalMalePartVerts > 0));
                 if (totalGluteVerts > 0)
                 {
                     System.Threading.Interlocked.Add(ref GluteVerticesRigged, totalGluteVerts);
@@ -668,86 +693,80 @@ namespace TimeLightBounce
             }
         }
 
-        // Harmony Postfix on CharacterRenderer.BeginPortraitPose(PortraitRequest request, int index):
-        // Copies Bank 0 into Bank 1 for portraits so glutes and pecs stay exact in UI portraits.
-        public static void BeginPortraitPosePostfix(CharacterRenderer __instance, int index)
+        // Live is a private struct passed by readonly reference. Close the patch over the client's
+        // concrete type so it reads the current frame without boxing Live for every character.
+        static class LiveFields<T> where T : struct
+        {
+            public static readonly AccessTools.StructFieldRef<T, CharacterAsset> Asset = AccessTools.StructFieldRefAccess<T, CharacterAsset>("Asset");
+            public static readonly AccessTools.StructFieldRef<T, BonePose> Bones = AccessTools.StructFieldRefAccess<T, BonePose>("Bones");
+            public static readonly AccessTools.StructFieldRef<T, float> Pixels = AccessTools.StructFieldRefAccess<T, float>("Pixels");
+            public static readonly AccessTools.StructFieldRef<T, bool> OffScreen = AccessTools.StructFieldRefAccess<T, bool>("OffScreen");
+            public static readonly AccessTools.StructFieldRef<T, bool> Snap = AccessTools.StructFieldRefAccess<T, bool>("Snap");
+            public static readonly AccessTools.StructFieldRef<T, long> Key = AccessTools.StructFieldRefAccess<T, long>("Key");
+        }
+
+        public static MethodInfo LivePostfix(MethodBase original)
+        {
+            var live = original.GetParameters()[0].ParameterType.GetElementType();
+            RuntimeHelpers.RunClassConstructor(typeof(LiveFields<>).MakeGenericType(live).TypeHandle);
+            return AccessTools.Method(typeof(BodyPhysicsRuntime), original.Name + "Postfix").MakeGenericMethod(live);
+        }
+
+        // Fix the CPU portrait before the renderer uploads it. No second GPU write is needed.
+        public static void PosePortraitPostfix<T>(CharacterRenderer __instance, ref T __0) where T : struct
         {
             try
             {
-                if (!_bound || __instance == null || index < 0) return;
-                var liveArr = _gLive(__instance);
-                if (liveArr == null || index >= liveArr.Length) return;
-                var asset = _gLiveAssetAt(liveArr, index);
-                if (asset == null || asset.Animal || asset.IsIcon || asset.Rig == null) return;
+                var asset = LiveFields<T>.Asset(ref __0);
+                if (asset?.Rig == null || asset.Animal || asset.IsIcon || !asset.SwayPalette) return;
                 int bc = asset.Rig.BoneCount;
-                int palCount = asset.PaletteCount;
-                if (bc <= BodyPhysicsMath.DefaultSpine2Bone || palCount < bc * 2) return;
-
-                var pBones = _gPortraitBones(__instance);
-                if (pBones != null && pBones.Length >= bc * 2)
-                {
-                    var rigMap = GetRigMap(asset.Rig);
-                    WriteRestBank1Slots(pBones.AsSpan(0, bc * 2), bc, rigMap, preserveBackpackSway: false);
-
-                    var gpuBuf = _gBones(__instance);
-                    if (gpuBuf.Pointer != null)
-                    {
-                        var dst = new Span<Matrix4x4>((void*)gpuBuf.Pointer, palCount);
-                        pBones.AsSpan(0, palCount).CopyTo(dst);
-                    }
-                    System.Threading.Interlocked.Increment(ref PortraitsSynced);
-                }
+                var bones = _gPortraitBones(__instance);
+                if (bones == null || bones.Length < bc * 2) return;
+                var profile = GetAssetProfile(asset);
+                if (profile.HasMalePartMesh) BodyPhysicsMath.RestMalePart(bones, bc);
+                System.Threading.Interlocked.Increment(ref PortraitsSynced);
             }
-            catch (Exception e)
-            {
-                LastError = "BeginPortraitPosePostfix: " + e.Message;
-            }
+            catch (Exception e) { LastError = "PosePortraitPostfix: " + e.Message; }
         }
 
-        // Harmony Postfix on CharacterRenderer.Sway(in Live l, CharState state, PoseScratch scratch):
-        // Steps independent 120 Hz soft-body springs per character (L/R Boob or Male Pec, L/R Glute)
-        // and writes native L/R Boob bones [28, 29] plus exact-modulo Bank 1 slots (bc + parentBone).
-        public static void SwayPostfix(CharacterRenderer __instance, object state)
+        public static void SwayPostfix<T>(CharacterRenderer __instance, ref T __0, object state) where T : struct
         {
             long t0 = Stopwatch.GetTimestamp();
             try
             {
                 if (!_bound || __instance == null || state == null) return;
-                var asset = _gStateAsset(state);
+                var asset = LiveFields<T>.Asset(ref __0);
                 if (asset == null || asset.Animal || asset.IsIcon || asset.Rig == null) return;
-
                 var bones = _gStateBones(state);
                 int bc = asset.Rig.BoneCount;
                 if (bones == null || bc <= 0 || bones.Length < bc) return;
 
-                var rigMap = GetRigMap(asset.Rig);
                 bool hasBank1 = bones.Length >= bc * 2 && bc <= BodyPhysicsMath.MaxSupportedRigBones;
-                bool hasBackpackSway = false;
-                if (asset.Sways != null)
+                var profile = GetAssetProfile(asset);
+                var rigMap = profile.Rig;
+                bool hasBackpackSway = profile.HasBackpackSway;
+                if (hasBank1) WriteRestBank1Slots(bones, bc, profile);
+
+                // CharState.PosedRagdoll still describes the previous pose at this point.
+                bool isRagdoll = LiveFields<T>.Bones(ref __0) != null;
+                if (!On || profile.IsRobot || (profile.IsHiver && !IncludeHivers)
+                    || LiveFields<T>.OffScreen(ref __0) || LiveFields<T>.Pixels(ref __0) < MinPixels
+                    || (isRagdoll && !RagdollPhysicsOn))
                 {
-                    for (int si = 0; si < asset.Sways.Count; si++)
-                        if (asset.Sways[si].Skinned) { hasBackpackSway = true; break; }
+                    if (CharStates.TryGetValue(state, out var paused))
+                    {
+                        paused.LastMotionSec = double.NaN;
+                        paused.ResetSprings();
+                    }
+                    return;
                 }
-
-                // Always keep exact-modulo Bank 1 valid (protects off/robot/offscreen/backpack states)
-                if (hasBank1)
-                    WriteRestBank1Slots(bones, bc, rigMap, hasBackpackSway);
-
-                if (!On) return;
-
-                var profile = GetAssetProfile(asset, rigMap);
-                if (profile.IsRobot || (profile.IsHiver && !IncludeHivers)) return;
-
-                bool isRagdoll = _gStateRagdoll(state) != null;
-                bool offScreen = _gStateOffScreen(state);
-                if (offScreen || (isRagdoll && !RagdollPhysicsOn)) return;
 
                 var pState = CharStates.GetValue(state, static _ =>
                 {
                     var s = new CharPhysicsState();
                     lock (RecentLock)
                     {
-                        if (RecentStates.Count > 256)
+                        if (RecentStates.Count >= 256 && RecentStates.Count % 128 == 0)
                             RecentStates.RemoveAll(wr => !wr.TryGetTarget(out CharPhysicsState _));
                         RecentStates.Add(new WeakReference<CharPhysicsState>(s));
                     }
@@ -756,11 +775,14 @@ namespace TimeLightBounce
 
                 double now = _gMotionSeconds(__instance);
                 long posed = _gStatePosed(state);
-                bool snap = posed < 0 || double.IsNaN(pState.LastMotionSec);
+                bool snap = posed < 0 || double.IsNaN(pState.LastMotionSec) || LiveFields<T>.Snap(ref __0)
+                    || pState.LastProfile != profile || pState.LastRagdoll != isRagdoll;
                 float dt = snap ? 0f : (float)(now - pState.LastMotionSec);
                 if (dt < 0f && dt > -0.05f) dt = 0f;
                 pState.LastMotionSec = now;
-                pState.LastPosed = posed;
+                pState.LastProfile = profile;
+                pState.LastRagdoll = isRagdoll;
+                if (snap) pState.ResetSprings();
                 pState.LastRace = profile.RaceName;
                 pState.LastChestArmor = profile.ChestArmorFactor;
                 pState.LastLegArmor = profile.LegArmorFactor;
@@ -771,8 +793,7 @@ namespace TimeLightBounce
                 float chestArmor = ArmorDampingOn ? profile.ChestArmorFactor : 1f;
                 float legArmor = ArmorDampingOn ? profile.LegArmorFactor : 1f;
 
-                float breathPhase = (float)(now * 1.95 + (state.GetHashCode() & 63) * 0.17);
-                float breathY = 0.012f * MathF.Sin(breathPhase);
+                float breathPhase = (float)(now * 1.95 + (LiveFields<T>.Key(ref __0) & 63) * 0.17);
 
                 // 1. FEMALE BREAST PHYSICS (native L Boob [28] & R Boob [29] on all female models + synced tops)
                 // If LEAF's own Chest controller is enabled, yield female boobs to prevent double-bounce feedback.
@@ -782,7 +803,7 @@ namespace TimeLightBounce
                     float effBoobMass = profile.BoobMassScale * BoobSize;
                     Matrix4x4 lbWorld = bones[rigMap.LBoob] * world;
                     Matrix4x4 rbWorld = bones[rigMap.RBoob] * world;
-                    Vector3 breathImpulse = new(0f, breathY, 0.006f * MathF.Cos(breathPhase));
+                    Vector3 breathImpulse = new(0f, 0.012f * MathF.Sin(breathPhase), 0.006f * MathF.Cos(breathPhase));
 
                     Matrix4x4 dLB = effBoobGain > 0.001f
                         ? BodyPhysicsMath.StepSoftBody(
@@ -820,11 +841,11 @@ namespace TimeLightBounce
                 if (hasBank1)
                 {
                     // 2a. Subtle male muscular pec bounce on bc + Spine1 / bc + Spine2 (skipped if wearing a skinned backpack)
-                    if (!hasBackpackSway && !profile.HasFemaleBoobs && !profile.IsHiver && rigMap.HasMalePecBones && (PecGain > 0.001f || MathF.Abs(BoobSize - 1f) > 0.005f))
+                    if (profile.HasPecMesh && !hasBackpackSway && !profile.HasFemaleBoobs && !profile.IsHiver && rigMap.HasMalePecBones && (PecGain > 0.001f || MathF.Abs(BoobSize - 1f) > 0.005f))
                     {
                         float effPecGain = PecGain * chestArmor;
                         Matrix4x4 sp2World = bones[rigMap.Spine2] * world;
-                        Vector3 breathImpulse = new(0f, breathY * 0.4f, 0.003f * MathF.Cos(breathPhase));
+                        Vector3 breathImpulse = new(0f, 0.0048f * MathF.Sin(breathPhase), 0.003f * MathF.Cos(breathPhase));
 
                         Matrix4x4 dLP = effPecGain > 0.001f
                             ? BodyPhysicsMath.StepSoftBody(
@@ -844,10 +865,19 @@ namespace TimeLightBounce
                     }
 
                     // Compute stride kicks once per frame whenever glutes or opt-in male anatomy physics are active
-                    bool runGlutes = profile.HasOrganicGlutes && rigMap.HasGluteBones && (AssGain > 0.001f || MathF.Abs(AssSize - 1f) > 0.005f);
-                    bool runMalePart = (MalePartPhysics || WetNoodleMode) && !profile.HasFemaleBoobs && !profile.IsHiver
-                        && rigMap.Pelvis >= 0 && BodyPhysicsMath.RawSlotMalePartTip < bc
+                    bool runGlutes = profile.HasOrganicGlutes && rigMap.HasGluteBones && !LeafCompat.IsLeafGlutesActive() && (AssGain > 0.001f || MathF.Abs(AssSize - 1f) > 0.005f);
+                    bool runMalePart = profile.HasMalePartMesh && (MalePartPhysics || WetNoodleMode) && !profile.HasFemaleBoobs && !profile.IsHiver
+                        && rigMap.Pelvis == BodyPhysicsMath.DefaultPelvisBone && BodyPhysicsMath.RawSlotMalePartTip < bc
                         && (MalePartGain > 0.001f || MathF.Abs(MalePartSize - 1f) > 0.005f);
+
+                    float pantsFactor = ArmorDampingOn && profile.WearingPants
+                        ? (legArmor <= 0.45f ? 0f : legArmor * 0.25f) : 1f;
+                    float effMaleGain = MalePartGain * pantsFactor;
+                    if ((!runMalePart || effMaleGain <= 0.001f) && (pState.MalePartBase.Valid || pState.MalePartTip.Valid))
+                        pState.MalePartBase = pState.MalePartTip = default;
+                    if (!runGlutes && (pState.LGlute.Valid || pState.RGlute.Valid))
+                        pState.LGlute = pState.RGlute = default;
+                    if (!runGlutes && !runMalePart) pState.HasPrevThigh = false;
 
                     float lKick = 0f, rKick = 0f;
                     Matrix4x4 pelvisW = default;
@@ -918,12 +948,7 @@ namespace TimeLightBounce
                     // 2c. Opt-in Male Anatomy Physics + Wet Noodle Mode (2-link pendulum on bc + 23 / bc + 24; OFF by default)
                     if (runMalePart)
                     {
-                        float pantsFactor = (ArmorDampingOn && profile.WearingPants)
-                            ? (legArmor <= 0.45f ? 0f : legArmor * 0.25f)
-                            : 1.0f;
                         float noodleMul = WetNoodleMode ? 1.45f : 1.0f;
-                        float effMaleGain = MalePartGain * pantsFactor * (WetNoodleMode && !MalePartPhysics ? 1.0f : 1.0f);
-
                         float avgKick = (lKick + rKick) * 0.5f;
                         float sideSlap = (lKick - rKick) * 1.15f * noodleMul;
                         Vector3 impulseBase = new(sideSlap, avgKick * 0.85f, MathF.Abs(avgKick) * 0.45f * noodleMul);
@@ -962,7 +987,7 @@ namespace TimeLightBounce
                     }
                 }
 
-                CharactersStepped++;
+                System.Threading.Interlocked.Increment(ref CharactersStepped);
             }
             catch (Exception e)
             {
@@ -993,11 +1018,12 @@ namespace TimeLightBounce
             });
         }
 
-        static AssetPhysicsProfile GetAssetProfile(CharacterAsset asset, RigBoneMap rigMap)
+        static AssetPhysicsProfile GetAssetProfile(CharacterAsset asset)
         {
-            return AssetProfiles.GetValue(asset, a =>
+            return AssetProfiles.GetValue(asset, static a =>
             {
-                var p = new AssetPhysicsProfile();
+                var rigMap = GetRigMap(a.Rig);
+                var p = new AssetPhysicsProfile { Rig = rigMap };
                 string raceName = a.Appearance?.Race?.Name ?? "";
                 p.RaceName = raceName;
                 string rl = raceName.ToLowerInvariant();
@@ -1007,7 +1033,9 @@ namespace TimeLightBounce
 
                 // Female detection: native L Boob / R Boob bones on female_skeleton
                 p.HasFemaleBoobs = !p.IsRobot && !p.IsHiver && rigMap.HasBoobs;
-                p.HasOrganicGlutes = !p.IsRobot && rigMap.HasGluteBones;
+                if (a.Sways != null)
+                    foreach (var sway in a.Sways)
+                        if (sway.Skinned) { p.HasBackpackSway = true; break; }
 
                 // Read character body-shape sliders (chest/breast & hip/pelvis volume) for natural mass scaling
                 var shape = a.Shape;
@@ -1036,12 +1064,15 @@ namespace TimeLightBounce
                     for (int i = 0; i < a.Parts.Count; i++)
                     {
                         var ap = a.Parts[i];
-                        if (ap == null || ap.IsBody || ap.IsWeapon || !ap.Shared) continue;
-                        bool isMetal = false;
-                        if (_fPartArmourMetal != null && ap.Material != null)
+                        if (ap == null) continue;
+                        if (ap.Mesh != null && MeshRegions.TryGetValue(ap.Mesh, out var regions))
                         {
-                            try { isMetal = Convert.ToBoolean(_fPartArmourMetal.GetValue(ap.Material)); } catch { }
+                            p.HasOrganicGlutes |= regions.Glutes;
+                            p.HasPecMesh |= ap.IsBody && regions.Pecs;
+                            p.HasMalePartMesh |= ap.IsBody && regions.MalePart;
                         }
+                        if (ap.IsBody || ap.IsWeapon || !ap.Shared) continue;
+                        bool isMetal = ap.Material?.ArmourMetal == true;
                         string lbl = (ap.Label ?? "") + " " + (ap.Material?.Description ?? "");
                         chestMin = MathF.Min(chestMin, BodyPhysicsMath.EstimatePartStiffness(lbl, isMetal, forChest: true));
                         float lStiff = BodyPhysicsMath.EstimatePartStiffness(lbl, isMetal, forChest: false);
@@ -1087,6 +1118,7 @@ namespace TimeLightBounce
                 armor_damping = ArmorDampingOn,
                 include_hivers = IncludeHivers,
                 ragdoll_physics = RagdollPhysicsOn,
+                min_pixels = MinPixels,
                 bodies_rigged = BodiesRigged,
                 cloth_rigged = ClothRigged,
                 fallback_boobs_rigged = FallbackBoobsRigged,
@@ -1118,6 +1150,7 @@ namespace TimeLightBounce
                     items.Add(new
                     {
                         race = st.LastRace,
+                        male_part_mesh = st.LastProfile?.HasMalePartMesh == true,
                         boob_mass = MathF.Round(st.LastBoobMass, 2),
                         ass_mass = MathF.Round(st.LastAssMass, 2),
                         chest_armor = MathF.Round(st.LastChestArmor, 2),
@@ -1164,19 +1197,6 @@ namespace TimeLightBounce
             il.Emit(OpCodes.Callvirt, pi.GetGetMethod(true));
             il.Emit(OpCodes.Ret);
             return (Func<object, TVal>)dm.CreateDelegate(typeof(Func<object, TVal>));
-        }
-
-        static Func<Array, int, TVal> MakeStructArrayFieldGetter<TVal>(Type elemType, FieldInfo fi)
-        {
-            var dm = new DynamicMethod("aget_" + fi.Name, typeof(TVal), new[] { typeof(Array), typeof(int) }, elemType, true);
-            var il = dm.GetILGenerator();
-            il.Emit(OpCodes.Ldarg_0);
-            il.Emit(OpCodes.Castclass, elemType.MakeArrayType());
-            il.Emit(OpCodes.Ldarg_1);
-            il.Emit(OpCodes.Ldelema, elemType);
-            il.Emit(OpCodes.Ldfld, fi);
-            il.Emit(OpCodes.Ret);
-            return (Func<Array, int, TVal>)dm.CreateDelegate(typeof(Func<Array, int, TVal>));
         }
     }
 }
