@@ -4,9 +4,13 @@
 
 Real-time 120 Hz soft-body breast, glute, subtle male chest pec, and opt-in male anatomy physics for Kenshi on [MeitouClient](https://github.com/VlcekM/MeitouClient).
 
-**MeitouClient Only (Requires MeitouClient 0.24.x through 0.30.x).** It does not work on stock Kenshi or RE_Kenshi.
+**MeitouClient Only (Requires MeitouClient 0.24.x through 0.43.x, tested on official stable 0.43.3, `>=0.24.0 <0.44.0`).** It does not work on stock Kenshi or RE_Kenshi.
 
 > **Beta / Work in Progress & AI Disclosure:** This mod is an active work in progress (beta) and there may be bugs. It was built with AI-assisted coding and tooling with full open-source GPL-3.0 code on GitHub. Report bugs and issues on the official [MeitouClient Modding Discord](https://discord.gg/uz6HxCxSWx).
+
+## New in 1.1.4
+
+Updated compatibility range to official stable MeitouClient 0.43.3 (`>=0.24.0 <0.44.0`).
 
 ## New in 1.1.3
 
@@ -51,7 +55,7 @@ The existing `min_pixels` setting now takes effect. Its default is 28 pixels. Se
 
 ## Install
 
-1. Download `TimeLightBounce-1.1.3.zip` from the [Releases](https://github.com/pizzy00/timelight-bounce/releases) page.
+1. Download `TimeLightBounce-1.1.4.zip` from the [Releases](https://github.com/pizzy00/timelight-bounce/releases) page (or subscribe on [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3853244960)).
 2. Extract the `TimeLightBounce` folder into your Kenshi `mods` directory so `mods/TimeLightBounce/meitou.json` exists.
 3. Enable **TimeLight Bounce** in the MeitouClient launcher.
 
